@@ -6435,7 +6435,8 @@ fn doctor_deletes_a_server_s_delivery_files_no_connector_kept_current() {
 #[test]
 fn doctor_names_a_proxy_that_keeps_the_titles_route_from_the_client() {
     let no_route = [("USER_MEMORY_TEST_NO_TITLES_ROUTE", "1")];
-    for (version, told) in [(Some("0.10.1"), true), (None, false)] {
+    for (version, told) in [("0.10.1", true), ("0.10.0", false)] {
+        let version = Some(version);
         let host = Host::start_with(root(), version, &no_route);
         let client = Client::set_up(&host);
         let (code, said) = client.doctor();
