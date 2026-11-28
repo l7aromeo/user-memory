@@ -2,6 +2,78 @@
 
 What changed in each release, newest first.
 
+## v0.10.1
+
+### Upgrade
+
+Run the installer again on each machine, and on the machine that runs your
+server:
+
+```bash
+curl -fsSL https://github.com/l7aromeo/user-memory/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/l7aromeo/user-memory/releases/latest/download/install.ps1 | iex
+```
+
+- The store keeps its format (schema version 15) and exports stay format
+  version 3, so nothing is migrated, and 0.10.0 can still open the store.
+- No restart: the session hooks and the MCP tools are unchanged, so setup
+  ends with
+  ``Setup complete. Open sessions move to this version on their next memory call.``
+  and Codex needs no new approval.
+- Upgrade a memory server and its clients together. A push names a server
+  memory's title only when both run 0.10.1; until then pushes there name
+  ids alone, as in 0.10.0.
+- A memory server behind a reverse proxy: allow `POST /titles` beside
+  `/delivery`, as the updated example does
+  ([memory server](https://github.com/l7aromeo/user-memory/blob/main/docs/server.md)).
+  Until the proxy lets it through, pushes name ids alone, and
+  `user-memory doctor` on a client says so.
+- On a memory server's client, the connector writes two new files in the
+  state folder's `servers/`: a lock, and a file naming its loopback port,
+  key and process id. Neither holds a memory or a title
+  ([privacy](https://github.com/l7aromeo/user-memory/blob/main/docs/privacy.md)).
+
+### Changed
+
+- **Shorter push lines.** Your own memories carry no label: "The user's
+  rule:" and the other labels are gone. An agent's note starts with
+  `An agent's note: `, and a note of a rule's type (a preference,
+  constraint or value) with `An agent's note, not the user's rule: `, so
+  an agent never takes it for your rule. The same holds for a hold of
+  several passages, the working set after a compaction, and session
+  start's most-used list.
+- **A line that asks for a read says "if it applies, read it first"**, in
+  place of "read it before applying it", so an agent reads only the
+  memories that apply to its step.
+- **On a memory server, a push names each memory's title,** instead of its
+  id alone, and marks an agent's note as a local push does. The running
+  connector keeps the titles in memory, never on disk, and answers the
+  hooks on 127.0.0.1, each request and answer sealed with a key only your
+  account can read. A hook that gets no title within 25 ms names the id
+  alone.
+
+### Fixed
+
+- A push that names a memory by its id alone, as on a memory server or
+  when a hook runs out of time, comes once for the memory in 100 steps,
+  not again for each of its passages a step matches.
+- A here-document's body (`cat > msg.txt <<'EOF'` up to `EOF`) no longer
+  pushes memories about the commands or files its text names. A body that
+  a shell runs as its script (`bash <<'EOF'`) still does.
+- After a command, the steps before it no longer push or hold back a
+  memory that the command shares only a common program with, such as
+  `git`. They still strengthen a memory the command itself names.
+- A file a shell command writes or reads through a redirection
+  (`> out.txt`, `>> run.log`, `2> err.log`, `< in.json`), or that `tee`
+  writes, now brings the memories about that file whatever the program,
+  as the write and read tools do. It used to count for some programs and
+  not at all for others. `2>&1` and `/dev/null` name no file.
+
 ## v0.10.0
 
 ### Upgrade
