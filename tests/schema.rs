@@ -431,6 +431,16 @@ macro_rules! earlier_snapshots {
                 }
 
                 #[test]
+                fn migrates_to_the_current_schema_and_keeps_its_data() {
+                    super::a_snapshot_migrates_to_the_current_schema_and_keeps_its_data(from());
+                }
+
+                #[test]
+                fn is_refused_until_migrated() {
+                    super::a_store_from_an_earlier_version_is_refused_until_migrated(from());
+                }
+
+                #[test]
                 fn a_damaged_store_migrates_only_after_repair_and_keeps_every_memory() {
                     super::a_damaged_store_migrates_only_after_repair(from());
                 }
@@ -642,112 +652,116 @@ fn migrating_to_version_14_orders_use_by_time_and_keeps_every_count() {
     assert_eq!(clock, largest);
 }
 
-// Bumping the version without a migration, or with a lossy one, fails here.
+// The current snapshot migrates as up to date, with no backup, and keeps
+// its data as the earlier ones do.
 #[test]
-fn every_snapshot_migrates_to_the_current_schema_and_keeps_its_data() {
+fn the_current_snapshot_is_up_to_date_and_keeps_its_data() {
+    let current = current_version();
+    assert_eq!(snapshot_versions().last(), Some(&current));
+    a_snapshot_migrates_to_the_current_schema_and_keeps_its_data(current);
+}
+
+// Bumping the version without a migration, or with a lossy one, fails here.
+fn a_snapshot_migrates_to_the_current_schema_and_keeps_its_data(n: i64) {
     let (_fresh_dir, fresh_db) = fresh();
     let current = version(&fresh_db);
     let target = normalized(&statements(&fresh_db));
-    let versions = snapshot_versions();
-    assert_eq!(versions.last(), Some(&current));
-    for n in versions {
-        let dir = tempdir().unwrap();
-        let db = store_from_snapshot(dir.path(), n);
-        let before = data(&db, n);
+    let dir = tempdir().unwrap();
+    let db = store_from_snapshot(dir.path(), n);
+    let before = data(&db, n);
+    assert!(
+        before.iter().all(|rows| !rows.is_empty()),
+        "v{n}.seed.sql must seed every table: {before:?}"
+    );
+    let events = history(&db);
+    assert_eq!(
+        events.as_ref().is_some_and(|events| !events.is_empty()),
+        n >= HISTORY_VERSION,
+        "v{n}.seed.sql must seed the history once it exists"
+    );
+    let out = migrate(dir.path(), &db, n);
+    assert!(out.status.success(), "v{n}: {}", stderr(&out));
+    if n == current {
+        assert!(stdout(&out).contains("is up to date"), "{}", stdout(&out));
+        assert!(backups(dir.path()).is_empty());
+    } else {
         assert!(
-            before.iter().all(|rows| !rows.is_empty()),
-            "v{n}.seed.sql must seed every table: {before:?}"
+            stdout(&out).contains(&format!("from schema version {n} to {current}")),
+            "{}",
+            stdout(&out)
         );
-        let events = history(&db);
-        assert_eq!(
-            events.as_ref().is_some_and(|events| !events.is_empty()),
-            n >= HISTORY_VERSION,
-            "v{n}.seed.sql must seed the history once it exists"
-        );
-        let out = migrate(dir.path(), &db, n);
-        assert!(out.status.success(), "v{n}: {}", stderr(&out));
-        if n == current {
-            assert!(stdout(&out).contains("is up to date"), "{}", stdout(&out));
-            assert!(backups(dir.path()).is_empty());
-        } else {
-            assert!(
-                stdout(&out).contains(&format!("from schema version {n} to {current}")),
-                "{}",
-                stdout(&out)
-            );
-            assert_eq!(backups(dir.path()).len(), 1);
-        }
-        assert_eq!(version(&db), current);
-        assert_eq!(normalized(&statements(&db)), target, "v{n}");
-        assert_eq!(data(&db, n), before, "v{n} lost data");
-        // A store from before use was recorded gains none.
-        if n < USE_VERSION {
-            assert_eq!(use_rows(&db), 0, "v{n} gained use");
-        }
-        // A store from before conditions gets none, and no memory ends.
-        if n < UNTIL_VERSION {
-            let conn = Connection::open(&db).unwrap();
-            let held: (i64, i64) = conn
-                .query_row(
-                    "SELECT (SELECT COUNT(*) FROM memories WHERE until_kind!='' OR until_value!='' OR until_project!=''),(SELECT COUNT(*) FROM memory_ended)",
-                    [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .unwrap();
-            assert_eq!(held, (0, 0), "v{n} wrote a condition or an end");
-        }
-        // A store from before kept pairs gets none and nothing due: its
-        // first review compares every pair.
-        if n < PAIRS_VERSION {
-            let kept: i64 = Connection::open(&db)
-                .unwrap()
-                .query_row(
-                    "SELECT (SELECT COUNT(*) FROM memory_pairs)+(SELECT COUNT(*) FROM memory_pairs_state)+(SELECT COUNT(*) FROM memory_pairs_saved)",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(kept, 0, "v{n} gained kept pairs");
-        }
-        // The migration writes no memory: a store reaching the counter's
-        // version has counted no change yet.
-        if n < CHANGES_VERSION {
-            assert_eq!(changes(&db), (0, 0), "v{n} counted a change");
-        }
-        // A store from before history starts with none; one with history
-        // keeps every event as it was.
-        assert_eq!(
-            history(&db),
-            Some(events.unwrap_or_default()),
-            "v{n} history"
-        );
-        let index = keyword_index(&db);
-        assert!(
-            !index[1].is_empty() && !index[2].is_empty(),
-            "v{n}: the index holds rows"
-        );
-        assert_eq!(index, rebuilt_keyword_index(dir.path(), &db), "v{n}");
-        let recalled = user_memory(
-            dir.path(),
-            &db,
-            &[
-                "search",
-                "--status",
-                "all",
-                "--page-size",
-                "20",
-                "--project",
-                "github.com/x/y",
-            ],
-        );
-        assert!(recalled.status.success(), "v{n}: {}", stderr(&recalled));
-        let recalled: serde_json::Value = serde_json::from_slice(&recalled.stdout).unwrap();
-        assert_eq!(
-            recalled["memories"].as_array().unwrap().len(),
-            before[0].len(),
-            "v{n}"
-        );
+        assert_eq!(backups(dir.path()).len(), 1);
     }
+    assert_eq!(version(&db), current);
+    assert_eq!(normalized(&statements(&db)), target, "v{n}");
+    assert_eq!(data(&db, n), before, "v{n} lost data");
+    // A store from before use was recorded gains none.
+    if n < USE_VERSION {
+        assert_eq!(use_rows(&db), 0, "v{n} gained use");
+    }
+    // A store from before conditions gets none, and no memory ends.
+    if n < UNTIL_VERSION {
+        let conn = Connection::open(&db).unwrap();
+        let held: (i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM memories WHERE until_kind!='' OR until_value!='' OR until_project!=''),(SELECT COUNT(*) FROM memory_ended)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(held, (0, 0), "v{n} wrote a condition or an end");
+    }
+    // A store from before kept pairs gets none and nothing due: its
+    // first review compares every pair.
+    if n < PAIRS_VERSION {
+        let kept: i64 = Connection::open(&db)
+            .unwrap()
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM memory_pairs)+(SELECT COUNT(*) FROM memory_pairs_state)+(SELECT COUNT(*) FROM memory_pairs_saved)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 0, "v{n} gained kept pairs");
+    }
+    // The migration writes no memory: a store reaching the counter's
+    // version has counted no change yet.
+    if n < CHANGES_VERSION {
+        assert_eq!(changes(&db), (0, 0), "v{n} counted a change");
+    }
+    // A store from before history starts with none; one with history
+    // keeps every event as it was.
+    assert_eq!(
+        history(&db),
+        Some(events.unwrap_or_default()),
+        "v{n} history"
+    );
+    let index = keyword_index(&db);
+    assert!(
+        !index[1].is_empty() && !index[2].is_empty(),
+        "v{n}: the index holds rows"
+    );
+    assert_eq!(index, rebuilt_keyword_index(dir.path(), &db), "v{n}");
+    let recalled = user_memory(
+        dir.path(),
+        &db,
+        &[
+            "search",
+            "--status",
+            "all",
+            "--page-size",
+            "20",
+            "--project",
+            "github.com/x/y",
+        ],
+    );
+    assert!(recalled.status.success(), "v{n}: {}", stderr(&recalled));
+    let recalled: serde_json::Value = serde_json::from_slice(&recalled.stdout).unwrap();
+    assert_eq!(
+        recalled["memories"].as_array().unwrap().len(),
+        before[0].len(),
+        "v{n}"
+    );
 }
 
 #[test]
@@ -838,31 +852,26 @@ fn a_store_from_a_newer_version_is_refused_and_left_unchanged() {
 }
 
 // Servers and the CLI never migrate: an earlier store points to setup.
-#[test]
-fn a_store_from_an_earlier_version_is_refused_until_migrated() {
-    let (_fresh_dir, fresh_db) = fresh();
-    let current = version(&fresh_db);
-    for n in snapshot_versions().into_iter().filter(|&n| n < current) {
-        let dir = tempdir().unwrap();
-        let db = store_from_snapshot(dir.path(), n);
-        let before = fs::read(&db).unwrap();
-        for args in [&["search"][..], &["index"]] {
-            let out = user_memory(dir.path(), &db, args);
-            assert!(!out.status.success(), "v{n} {args:?}");
-            assert!(
-                stderr(&out).contains(&format!(
-                    "has schema version {n}; run the installer again (or ./setup, or `user-memory migrate`) to upgrade it"
-                )),
-                "v{n} {args:?}: {}",
-                stderr(&out)
-            );
-        }
-        assert_eq!(fs::read(&db).unwrap(), before, "v{n}");
-        let out = migrate(dir.path(), &db, n);
-        assert!(out.status.success(), "v{n}: {}", stderr(&out));
-        assert!(stdout(&out).contains("Backed up"), "{}", stdout(&out));
-        assert!(user_memory(dir.path(), &db, &["search"]).status.success());
+fn a_store_from_an_earlier_version_is_refused_until_migrated(n: i64) {
+    let dir = tempdir().unwrap();
+    let db = store_from_snapshot(dir.path(), n);
+    let before = fs::read(&db).unwrap();
+    for args in [&["search"][..], &["index"]] {
+        let out = user_memory(dir.path(), &db, args);
+        assert!(!out.status.success(), "v{n} {args:?}");
+        assert!(
+            stderr(&out).contains(&format!(
+                "has schema version {n}; run the installer again (or ./setup, or `user-memory migrate`) to upgrade it"
+            )),
+            "v{n} {args:?}: {}",
+            stderr(&out)
+        );
     }
+    assert_eq!(fs::read(&db).unwrap(), before, "v{n}");
+    let out = migrate(dir.path(), &db, n);
+    assert!(out.status.success(), "v{n}: {}", stderr(&out));
+    assert!(stdout(&out).contains("Backed up"), "{}", stdout(&out));
+    assert!(user_memory(dir.path(), &db, &["search"]).status.success());
 }
 
 #[test]
@@ -1180,7 +1189,7 @@ fn back_to_v10(db: &Path) {
 // made by this binary and turned back to version 10, as the two versions'
 // tables are the same: a real version 10 store made with this stemming
 // differs only in its rows, and one made with another stemming has its
-// index rebuilt, as every_snapshot_migrates_to_the_current_schema_and_keeps_its_data
+// index rebuilt, as v10::migrates_to_the_current_schema_and_keeps_its_data
 // shows from the version 10 snapshot.
 #[test]
 fn migrating_to_version_11_writes_no_row() {
