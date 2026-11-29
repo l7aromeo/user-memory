@@ -354,8 +354,12 @@ passages are worked out again whenever the memory is indexed.
   or with the first word after its flags (`git -C <repo> push` names
   `git push`, as the command does). A code span holding a program alone
   (`` `cargo` ``) names the program itself, which a step's program name
-  reaches on its own; a span with the program's own arguments
-  (`` `git -C <folder>` ``) names one use of it.
+  reaches on its own; a span with the program's own flags
+  (`` `bun --env-file=.env.deploy` ``) names one use of it, which a step
+  that starts with that span reaches, flags as written
+  (`bun --env-file=.env.deploy run deploy`). A placeholder such as
+  `<folder>` stands for no value a step writes, so `` `git -C <folder>` ``
+  reaches no step on the program's name.
 - The [keyword index](storage.md#the-keyword-index) keeps each passage's
   place in the text and its stems and anchors, never its text.
 - During a task, the hooks push the passage that matches a step, with

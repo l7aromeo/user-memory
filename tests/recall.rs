@@ -756,6 +756,75 @@ fn a_memory_naming_the_program_and_the_subcommand_in_words_is_pushed_after_it() 
     assert!(!fetched.contains(short(&pushing)), "{fetched}");
 }
 
+// A span of a program with its own flags names the use a command makes of
+// it when the command starts with that span, flags and values as written
+// (#325); other values name another use (#302).
+#[test]
+fn a_memory_naming_a_program_with_its_flags_is_pushed_after_a_command_starting_with_them() {
+    let home = Home::new();
+    let env = home.record(
+        "acme deploy key: only the release machine loads it",
+        "Load the deploy key with `bun --env-file=.env.deploy`.",
+        &[],
+    );
+    let hot = home.record(
+        "The dev server reloads edits",
+        "Start the dev server with `bun --hot` so edits reload.",
+        &[],
+    );
+    let folder = home.record(
+        "Pipeline runner artifacts stay where the runner wrote them",
+        "Keep each pipeline runner's artifacts where the runner wrote them, and read them back with `git -C <folder>` rather than copying them out.",
+        &[],
+    );
+    let locked = home.record(
+        "CI keeps the lock file as committed",
+        "Keep the lock file as committed: pass `cargo --locked` in CI.",
+        &[],
+    );
+    home.record(
+        "git status shows the branch first",
+        "`git status --short` lists changes.",
+        &[],
+    );
+    let memories = [&env, &hot, &folder, &locked];
+    let mut wrong = Vec::new();
+    for (n, (line, expected)) in [
+        ("bun --env-file=.env.deploy run deploy", Some(&env)),
+        ("BUN --env-file=.env.deploy run deploy", Some(&env)),
+        // A flag is matched as written.
+        ("bun --ENV-FILE=.env.deploy run deploy", None),
+        ("bun --env-file=.env.local run deploy", None),
+        // A shorter leading run of the flags.
+        ("bun --env-file=.env.deploy --hot run dev", Some(&env)),
+        ("bun --hot run dev", Some(&hot)),
+        ("bun.exe --hot --watch run dev", Some(&hot)),
+        // The span is not where the command starts.
+        ("bun --watch --hot run dev", None),
+        ("bun run --hot dev", None),
+        ("git -C . push", None),
+        ("git -C ../app status", None),
+        ("cargo build", None),
+        ("cargo --locked build", Some(&locked)),
+        ("cargo build --locked", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let session = format!("s{n}");
+        home.start(&session, "startup");
+        let pushed = home.run(&session, line);
+        let got: Vec<&String> = memories
+            .into_iter()
+            .filter(|id| pushed.contains(short(id)))
+            .collect();
+        if got != expected.into_iter().collect::<Vec<_>>() {
+            wrong.push((line, got));
+        }
+    }
+    assert!(wrong.is_empty(), "wrong after {wrong:?}");
+}
+
 #[test]
 fn a_memory_naming_a_short_command_is_pushed_after_it_beside_one_naming_its_program() {
     let home = Home::new();

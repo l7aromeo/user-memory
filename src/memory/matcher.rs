@@ -308,6 +308,13 @@ pub(crate) struct Terms {
     /// `parts`, for the action that fires.
     pub(crate) programs: BTreeSet<String>,
     pub(crate) subcommand_stems: BTreeSet<String>,
+    /// The program with each leading run of its flags, up to the word
+    /// that says what it is run for (`` `bun --hot` `` for
+    /// `bun --hot run dev`), as a memory's span of them is indexed (see
+    /// [`passages::flagged_span`]): looked up only to tell whether a memory
+    /// names this use of the program, never scored (#325). Kept, as
+    /// `parts`, for the action that fires.
+    pub(crate) flagged_spans: BTreeSet<String>,
 }
 
 impl Terms {
@@ -323,6 +330,8 @@ impl Terms {
         self.programs.extend(part.programs.iter().cloned());
         self.subcommand_stems
             .extend(part.subcommand_stems.iter().cloned());
+        self.flagged_spans
+            .extend(part.flagged_spans.iter().cloned());
         self.parts.push(part);
     }
 }
@@ -804,7 +813,10 @@ fn part_terms<'a>(
     stems: &mut Stems,
     terms: &mut Terms,
 ) {
-    let args: Vec<&str> = args
+    let written_args: Vec<&str> = args.collect();
+    let args: Vec<&str> = written_args
+        .iter()
+        .copied()
         .filter(|arg| !arg.contains(char::is_whitespace))
         .collect();
     let mut part = Terms::default();
@@ -843,6 +855,7 @@ fn part_terms<'a>(
         spelled.extend(named);
         part.anchors.extend(spelled.iter().cloned());
         part.programs.extend(spelled.iter().cloned());
+        flagged_spans(&spelled, &written_args, &mut part);
         part.paths.push(spelled);
     }
     part.words(stems, if windows { &name } else { program });
@@ -860,6 +873,29 @@ fn part_terms<'a>(
         path_terms(arg, stems, &mut part);
     }
     terms.add_part(part);
+}
+
+/// Each spelling of a program with each leading run of its flags, added to
+/// `part` (see [`Terms::flagged_spans`]): the run starts with a flag and
+/// stops at the word after the flags, as a memory's span is read, or at
+/// quoted text.
+fn flagged_spans(programs: &BTreeSet<String>, args: &[&str], part: &mut Terms) {
+    if !args.first().is_some_and(|arg| arg.starts_with('-')) {
+        return;
+    }
+    let run: Vec<&str> = args
+        .iter()
+        .copied()
+        .take_while(|arg| !arg.contains(char::is_whitespace) && !passages::word_after_flags(arg))
+        .take(passages::MAX_FLAGGED_SPAN_WORDS - 1)
+        .collect();
+    for program in programs {
+        let mut words = vec![program.as_str()];
+        for arg in &run {
+            words.push(arg);
+            part.flagged_spans.insert(passages::flagged_span(&words));
+        }
+    }
 }
 
 /// An argument's terms, added to `part`: its anchors and words, and for a
@@ -1474,13 +1510,14 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
     let mut found: HashMap<u32, Hits> = HashMap::new();
     // The memories that write the fired command's program alone in a code
     // span (`` `cargo` ``), which name the program rather than one use of
-    // it (`` `git -C <folder>` ``).
+    // it (`` `git -C <folder>` ``), or with the flags the command starts
+    // with (`` `bun --hot` `` for `bun --hot run dev`), which name this use
+    // of it (#325). Looked up only: no span of a command is scored.
     let mut bare_memories: HashSet<u32> = HashSet::new();
     if let Some((_, terms, _)) = window.actions.back() {
-        for p in &terms.programs {
-            if let Some(Found { rows, .. }) =
-                source.postings(&key(true, &passages::bare_span(p)))?
-            {
+        let bare = terms.programs.iter().map(|p| passages::bare_span(p));
+        for span in bare.chain(terms.flagged_spans.iter().cloned()) {
+            if let Some(Found { rows, .. }) = source.postings(&key(true, &span))? {
                 bare_memories.extend(rows.iter().map(|(row, _)| row.memory));
             }
         }
@@ -1593,6 +1630,7 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             }
         }
     }
+
     for (p, (best, bits)) in paths.into_iter().enumerate() {
         if joined[p] != p || program_paths.contains(&p) {
             continue;
@@ -1631,9 +1669,10 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
         // Reached through reads of files alone, as after the read tool.
         let read_only = flags.anchor_parts != 0 && flags.anchor_parts & !reads == 0;
         // The program's name alone anchors a memory that names the program
-        // itself, one that names the same command's subcommand too, or any
-        // when the command names nothing else (`pytest -x`). It says only
-        // which program runs, not what for (#302).
+        // itself or the use the command starts with, one that names the
+        // same command's subcommand too, or any when the command names
+        // nothing else (`pytest -x`). It says only which program runs, not
+        // what for (#302).
         let program_only = flags.anchored && !flags.specific;
         let named = bare
             || !program_only
@@ -1799,6 +1838,75 @@ mod tests {
             text: text.to_owned(),
             failed: false,
         }
+    }
+
+    /// A command's program with each leading run of its flags, up to the
+    /// word after them, is what a memory's span of them is matched with
+    /// (#325): the run starts with a flag and stops at quoted text and at
+    /// the longest span a memory's is indexed for.
+    #[test]
+    fn a_command_gives_its_program_with_each_leading_run_of_flags() {
+        let spans = |command: &str| of(Kind::Command, command).flagged_spans;
+        let all = |runs: &[&[&str]]| -> BTreeSet<String> {
+            runs.iter().map(|run| passages::flagged_span(run)).collect()
+        };
+        assert_eq!(
+            spans("bun --env-file=.env.deploy --hot run dev"),
+            all(&[
+                &["bun", "--env-file=.env.deploy"],
+                &["bun.exe", "--env-file=.env.deploy"],
+                &["bun", "--env-file=.env.deploy", "--hot"],
+                &["bun.exe", "--env-file=.env.deploy", "--hot"],
+            ])
+        );
+        // A value that is no word stays in the run (`git -C . push`).
+        assert_eq!(
+            spans("git -C . push"),
+            all(&[
+                &["git", "-C"],
+                &["git.exe", "-C"],
+                &["git", "-C", "."],
+                &["git.exe", "-C", "."]
+            ])
+        );
+        for none in [
+            "bun run --hot dev",
+            "cargo build --locked",
+            "./build.sh --fast",
+            "bun",
+        ] {
+            assert!(spans(none).is_empty(), "{none}: {:?}", spans(none));
+        }
+        assert!(
+            !spans("git -c . push").contains(&passages::flagged_span(&["git", "-C", "."])),
+            "`-c` is not `-C`"
+        );
+        assert_eq!(
+            spans("git -c 'user.name=A B' -C . push"),
+            all(&[&["git", "-c"], &["git.exe", "-c"]]),
+            "quoted text ends the run"
+        );
+        let flags: Vec<String> = (0..passages::MAX_FLAGGED_SPAN_WORDS + 2)
+            .map(|n| format!("-{n}"))
+            .collect();
+        let longest = spans(&format!("x {}", flags.join(" ")))
+            .into_iter()
+            .map(|span| span.split_whitespace().count())
+            .max();
+        assert_eq!(longest, Some(passages::MAX_FLAGGED_SPAN_WORDS));
+    }
+
+    /// A shell reads `<` as a redirection wherever it stands outside
+    /// quotes, so a command never repeats a memory's `<placeholder>`.
+    #[test]
+    fn a_placeholder_in_a_command_is_a_redirection() {
+        let terms = of(Kind::Command, "bun --env-file=<clone>/.env run deploy");
+        assert!(
+            !terms
+                .flagged_spans
+                .contains(&passages::flagged_span(&["bun", "--env-file=<clone>/.env"])),
+            "{terms:?}"
+        );
     }
 
     fn of(kind: Kind, text: &str) -> Terms {

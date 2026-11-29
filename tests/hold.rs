@@ -486,7 +486,7 @@ fn a_folder_named_only_in_a_memorys_reason_or_evidence_anchors_no_step() {
     let steps = [
         "cd worktrees/acme/a && bunx tsc --noEmit -p tsconfig.json",
         "cat > notes/drafts/release-4.3.4/msg.txt <<'EOF'\nRelease 4.3.4\nEOF",
-        "bun run deploy --env-file=<clone>/.env",
+        "bun --env-file=.env.deploy run deploy",
     ];
     let mut seen = Vec::new();
     for (folders, extra) in [
@@ -505,7 +505,7 @@ fn a_folder_named_only_in_a_memorys_reason_or_evidence_anchors_no_step() {
         let key = home.record_with(
             "fact",
             "acme deploy key: only the release machine loads it",
-            "Laptops never load the deploy key. The release script scans drafts and worktrees for it before each deploy and loads it with `bun run deploy --env-file=<clone>/.env`.",
+            "Laptops never load the deploy key. The release script scans drafts and worktrees for it before each deploy and loads it with `bun --env-file=.env.deploy`.",
             extra,
         );
         // Their words still count for search: only they hold `notes`.
