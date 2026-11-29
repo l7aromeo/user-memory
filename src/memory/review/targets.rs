@@ -128,39 +128,40 @@ pub(super) fn untargeted(
     uses: &HashMap<String, Use>,
     declined: &HashSet<String>,
 ) -> Listed {
-    let mut members: Vec<usize> = (0..memories.len())
-        .filter(|&i| {
+    // Each candidate's use and whether it is a rule, looked up once rather
+    // than in every comparison of the sort.
+    let mut candidates: Vec<(usize, bool, Use)> = (0..memories.len())
+        .filter_map(|i| {
             let m = &memories[i];
-            in_force(i)
+            let id = m.id.to_string();
+            let listed = in_force(i)
                 && m.applies_to.is_empty()
                 && m.source != "inferred"
-                && !declined.contains(&m.id.to_string())
+                && !declined.contains(&id);
+            listed.then(|| {
+                let rule = is_rule(&m.source, &m.status, &m.memory_type);
+                (i, rule, uses.get(&id).copied().unwrap_or_default())
+            })
         })
         .collect();
-    let used = |i: usize| {
-        uses.get(&memories[i].id.to_string())
-            .copied()
-            .unwrap_or_default()
-    };
-    members.sort_by(|&a, &b| {
-        let rule = |i: usize| {
-            let m = &memories[i];
-            is_rule(&m.source, &m.status, &m.memory_type)
-        };
-        rule(b)
-            .cmp(&rule(a))
-            .then_with(|| used(b).missed.cmp(&used(a).missed))
-            .then_with(|| used(b).read.cmp(&used(a).read))
-            .then_with(|| super::recency(&memories[b]).cmp(&super::recency(&memories[a])))
-            .then_with(|| memories[a].id.cmp(&memories[b].id))
+    candidates.sort_by(|(a, rule_a, used_a), (b, rule_b, used_b)| {
+        rule_b
+            .cmp(rule_a)
+            .then_with(|| used_b.missed.cmp(&used_a.missed))
+            .then_with(|| used_b.read.cmp(&used_a.read))
+            .then_with(|| super::recency(&memories[*b]).cmp(&super::recency(&memories[*a])))
+            .then_with(|| memories[*a].id.cmp(&memories[*b].id))
     });
-    let fields = members
+    let members = candidates.iter().map(|(i, _, _)| *i).collect();
+    // Spans are read only for the members a review lists; the rest are
+    // counted in `left_out`.
+    let fields = candidates
         .iter()
-        .map(|&i| {
-            let u = used(i);
+        .take(super::MAX_MEMBERS)
+        .map(|(i, _, u)| {
             (
-                i,
-                json!({"use":{"read":u.read,"shown":u.shown},"spans":spans(&memories[i])}),
+                *i,
+                json!({"use":{"read":u.read,"shown":u.shown},"spans":spans(&memories[*i])}),
             )
         })
         .collect();
