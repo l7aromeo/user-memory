@@ -12,6 +12,8 @@
 
 #[path = "support/fake.rs"]
 mod fake;
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/sandbox.rs"]
 mod sandbox;
 use sandbox::Sandboxed;
@@ -260,7 +262,10 @@ impl Home {
     }
 
     /// Starts a memory server on the home's store, with `env`; from then on
-    /// the hooks are its clients.
+    /// the hooks are its clients. It listens on a port the system picks at
+    /// the bind; a server a test starts again on its address takes one from
+    /// [`port::closed_port`] instead, since another test's port-0 bind may
+    /// be given a picked port once it is let go (#244).
     fn serve(&self, env: &[(&str, &str)]) -> Server {
         self.serve_on("127.0.0.1:0", env)
     }
@@ -783,7 +788,11 @@ fn a_server_without_the_tags_route_is_not_asked_again_that_session() {
         .as_str()
         .unwrap()
         .to_owned();
-    let older = home.serve(&[("USER_MEMORY_TEST_NO_TAGS_ROUTE", "1")]);
+    // Started again on its address below, as a server upgraded in place.
+    let older = home.serve_on(
+        &format!("127.0.0.1:{}", port::closed_port()),
+        &[("USER_MEMORY_TEST_NO_TAGS_ROUTE", "1")],
+    );
     let (status, _) = post(&older, SHARED, &asked(json!([])));
     assert_eq!(status, 404);
     let before = home.lookups();
