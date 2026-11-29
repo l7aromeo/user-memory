@@ -727,13 +727,6 @@ pub(crate) struct StepPath {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Base {
     /// In no repository: no path target is on it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the hook tells a folder in no repository apart once it walks each step's path to its checkout root (#326's step scope)"
-        )
-    )]
     Outside,
     /// In a repository whose project key is not known yet: only a global
     /// memory's path targets may be on it.

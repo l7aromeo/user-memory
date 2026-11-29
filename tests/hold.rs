@@ -1235,6 +1235,8 @@ fn review_lists_a_note_that_stopped_holding_until_it_is_confirmed() {
 #[test]
 fn a_command_target_holds_its_command_and_a_path_target_only_pushes() {
     let home = Home::new();
+    // A path target holds only in a repository (#326).
+    home.with_project();
     let pushing = home.record_with(
         "preference",
         "Rebase before sharing",

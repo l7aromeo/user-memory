@@ -6,6 +6,7 @@ A session loads global memories and the memories of every project it sees. The s
 - `from .user-memory-key, move pending:` a key the folder's key file names besides its git remote; its memories wait for a move (below).
 - `listed in .user-memory:` folders the `.user-memory` file lists.
 - `linked:` projects this conversation linked.
+- `worked in:` repositories this session's steps worked in (a command run there, or a file or path in them), joined at the next prompt for the rest of the session, up to 8. They load in this session only: link one for its other conversations.
 
 Pass the keys exactly as the line gives them.
 

@@ -952,6 +952,8 @@ fn a_windows_path_read_through_the_shell_reaches_what_a_read_of_it_reaches() {
 #[test]
 fn a_memory_with_targets_comes_at_a_command_or_file_only_through_them() {
     let home = Home::new();
+    // A path target holds only in a repository (#326).
+    home.checkout();
     let branches = home.record(
         "Tile branches start from the release line",
         "Cut every tile branch from the release line, never from a teammate's branch.",

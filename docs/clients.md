@@ -399,8 +399,9 @@ has worked in since, read again before each prompt from the folder it works
 in now: editing `.user-memory`, linking, or adding a git remote to a folder
 without one takes effect at the next prompt. Moving to another folder never
 drops a project; one leaves only when no folder the session saw it from
-still gives it (an edited `.user-memory`, a changed key), or when its link
-is removed. When the projects change, the notice opens with a line such as
+still gives it (an edited `.user-memory`, a changed key), when its link
+is removed, or when a repository its steps worked in is removed
+([projects](projects.md#repositories-a-session-works-in)). When the projects change, the notice opens with a line such as
 `Projects changed: + github.com/x/web (listed in .user-memory); - github.com/x/old (no longer listed)`,
 and the memories of a project gained follow as `+` lines, those of a project
 lost as `<` lines with their title and `(project no longer loaded)`: they
