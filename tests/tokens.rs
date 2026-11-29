@@ -19,7 +19,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     net::TcpStream,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -1634,14 +1634,31 @@ fn the_health_check_needs_no_token_and_fails_while_the_store_cannot_open() {
 #[test]
 fn the_health_check_never_creates_or_changes_a_store() {
     let host = Host::start();
-    let moved = host.root.path().join("moved.sqlite3");
-    fs::rename(host.db(), &moved).unwrap();
-    for side in ["-wal", "-shm"] {
-        let _ = fs::remove_file(format!("{}{side}", host.db().display()));
+    // The running host keeps its store open, so the store moves aside with
+    // its log and shared-memory files, which the host's connection follows,
+    // and comes back the same way. Windows refuses to rename a file a
+    // process holds open (SQLite opens without `FILE_SHARE_DELETE`), so
+    // there a store cannot go missing under a running host.
+    #[cfg(not(windows))]
+    {
+        let files = |db: &Path| ["", "-wal", "-shm"].map(|side| side_file(db, side));
+        let moved = host.root.path().join("moved.sqlite3");
+        let aside = || files(&host.db()).into_iter().zip(files(&moved));
+        for (at, to) in aside() {
+            if at.exists() {
+                fs::rename(at, to).unwrap();
+            }
+        }
+        assert_eq!(host.send("GET", "/", "", "").status, 503);
+        for (side, _) in aside() {
+            assert!(!side.exists(), "the check created {}", side.display());
+        }
+        for (back, from) in aside() {
+            if from.exists() {
+                fs::rename(from, back).unwrap();
+            }
+        }
     }
-    assert_eq!(host.send("GET", "/", "", "").status, 503);
-    assert!(!host.db().exists(), "the check created a store");
-    fs::rename(&moved, host.db()).unwrap();
 
     let store = Connection::open(host.db()).unwrap();
     let version: i64 = store
@@ -1657,25 +1674,22 @@ fn the_health_check_never_creates_or_changes_a_store() {
     assert_eq!(after, version - 1, "the check changed the store");
 }
 
-/// A store another connection keeps readers out of for a moment, as a
-/// commit does on a store not yet on the write-ahead log, is still healthy:
-/// the check waits for the lock rather than answering 503.
+/// A host started on a new store keeps the store it made open, as it keeps
+/// one it found, from before it says it listens: no call pays to open the
+/// log again, and the backup checks never race the store's making.
 #[test]
-fn the_health_check_waits_for_a_lock_that_keeps_readers_out() {
-    let host = Host::start();
-    let holder = Connection::open(host.db()).unwrap();
-    // Exclusive locking mode keeps readers out from the first read until
-    // the connection closes, which the thread does after a moment.
-    holder
-        .execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;")
-        .unwrap();
-    let released = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(1));
-        drop(holder);
-    });
-    let answer = host.send("GET", "/", "", "");
-    released.join().unwrap();
-    assert_eq!(answer.status, 200, "{}", answer.body);
+fn a_host_keeps_open_a_store_it_made_and_one_it_found() {
+    let mut host = Host::start();
+    let log = side_file(&host.db(), "-wal");
+    assert!(log.exists(), "the store the host made is closed");
+    host.restart();
+    assert!(log.exists(), "the store the host found is closed");
+}
+
+/// The file beside store `db` that SQLite names with `side`, such as its
+/// write-ahead log, `-wal`, which is there while a connection has it open.
+fn side_file(db: &Path, side: &str) -> PathBuf {
+    PathBuf::from(format!("{}{side}", db.display()))
 }
 
 /// A token file an interrupted copy out of the Docker server's volume left
