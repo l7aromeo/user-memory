@@ -23,7 +23,8 @@ An agent learns from six layers:
    and lessons about a project's code that its repository does not state
    belong in user-memory (lessons with scope project) rather than the
    client's own memory files, that a global memory needs the user's yes,
-   and to link another repository the session works in.
+   to link another repository the session works in, and to end a memory it
+   read once its work meets the memory's condition.
 2. **Tool and parameter descriptions**, read when the agent looks at a tool:
    the mechanics of each call.
 3. **The client's own instruction files**, which setup keeps current and
