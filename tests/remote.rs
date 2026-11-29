@@ -3066,6 +3066,67 @@ fn history_from_a_server_before_history_says_which_side_to_upgrade() {
     }
 }
 
+/// The first release whose server keeps a memory's targets.
+const TARGETS_SINCE: &str = "0.10.2";
+
+/// The release before targets, as an older server reports it.
+const BEFORE_TARGETS: &str = "0.10.1";
+
+/// Targets sent to a server from before targets are refused with which
+/// side to upgrade, by record and update, and nothing is stored or
+/// changed: an older server would store the memory without them. The same
+/// calls without targets go through, and a server of the first release
+/// with targets stores the targets the command line forwards.
+#[test]
+fn targets_for_a_server_before_targets_say_which_side_to_upgrade() {
+    let old = Host::start_as(root(), Some(BEFORE_TARGETS));
+    let home = tempdir().unwrap();
+    let url = format!("http://{}/mcp", old.address);
+    let refusal = format!(
+        "The memory server at {url} runs user-memory {BEFORE_TARGETS}, which keeps no targets (applies_to needs {TARGETS_SINCE} or newer). Upgrade the server on its machine."
+    );
+    let title = "Check the render tests before pushing";
+    let mut with_targets = record_args(title);
+    with_targets.extend(["--applies-to-command", "git push"]);
+    let out = client_run(&old, home.path(), Some(TARGETS_SINCE), &with_targets);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains(&refusal), "{stderr}");
+    assert_eq!(titled(&old, title), 0);
+
+    let stored = client_reply(&old, home.path(), Some(TARGETS_SINCE), &record_args(title));
+    let id = stored["id"].as_str().unwrap();
+    let out = client_run(
+        &old,
+        home.path(),
+        Some(TARGETS_SINCE),
+        &["update", id, "--applies-to-path", "src/render/"],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(stderr.contains(&refusal), "{stderr}");
+    let updated = client_reply(
+        &old,
+        home.path(),
+        Some(TARGETS_SINCE),
+        &["update", id, "--reason", "Layout breaks show there first"],
+    );
+    assert_eq!(updated["updated"], true, "{updated}");
+
+    let current = Host::start_as(root(), Some(TARGETS_SINCE));
+    let stored = client_reply(&current, home.path(), Some(TARGETS_SINCE), &with_targets);
+    assert_eq!(stored["stored"], true, "{stored}");
+    let column: String = rusqlite::Connection::open(current.root.path().join("shared.sqlite3"))
+        .unwrap()
+        .query_row(
+            "SELECT applies_to FROM memories WHERE id=?1",
+            [stored["id"].as_str().unwrap()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(column, r#"[{"command":"git push"}]"#);
+}
+
 /// An undo of an import asked of a server from before undo is refused with
 /// which side to upgrade: an older server would ignore `import`, refuse
 /// for want of a target, and the memory stays where the user expected it

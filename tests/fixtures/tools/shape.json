@@ -696,6 +696,24 @@
             }
           },
           "additionalProperties": false
+        },
+        "AppliesTo": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "type": "object",
@@ -785,6 +803,12 @@
               "type": "null"
             }
           ]
+        },
+        "applies_to": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AppliesTo"
+          }
         },
         "user_confirmed": {
           "type": "boolean",
@@ -1025,6 +1049,24 @@
             }
           },
           "additionalProperties": false
+        },
+        "AppliesTo": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false
         }
       },
       "type": "object",
@@ -1132,6 +1174,15 @@
               "type": "null"
             }
           ]
+        },
+        "applies_to": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/AppliesTo"
+          }
         },
         "ended": {
           "type": [

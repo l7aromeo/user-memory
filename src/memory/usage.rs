@@ -29,8 +29,8 @@
 /// renumbers its passages (`passages`), each null until one happened: use rows with a
 /// larger seq came after it. The trigger `memory_use_reset` keeps both.
 /// The hold count starts again when what the note asks or where it holds
-/// changes, or when it is confirmed: its content, condition, scope or
-/// project, or `last_confirmed_at`. A title or reason is wording. A type
+/// changes, or when it is confirmed: its content, condition, targets,
+/// scope or project, or `last_confirmed_at`. A title or reason is wording. A type
 /// change is left out: making a note a rule already stops it from ever
 /// stopping. A category move doesn't change what it asks. The passage
 /// count starts again when the content or context changes. Neither reads
@@ -62,9 +62,9 @@ CREATE TABLE IF NOT EXISTS hold_reset (
     passages INTEGER CHECK(passages >= 0)
 ) WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS memory_use_reset AFTER UPDATE ON memories
-WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at BEGIN
+WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at BEGIN
     INSERT INTO hold_reset(memory,seq,passages) SELECT NEW.id,
-        CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at THEN clock END,
+        CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at THEN clock END,
         CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context THEN clock END
     FROM (SELECT coalesce((SELECT seq FROM use_clock WHERE id=1),0) AS clock) WHERE true
     ON CONFLICT(memory) DO UPDATE SET seq=coalesce(excluded.seq,seq),passages=coalesce(excluded.passages,passages);

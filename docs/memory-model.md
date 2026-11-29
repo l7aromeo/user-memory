@@ -19,7 +19,7 @@ plain words, see [how it works](how-it-works.md).
 | `category` | Topic independent of type: programming, communication, workflow, learning, etc. |
 | `title` | One line of at most 120 characters stating the memory so an agent can act on it, such as "Ask before every git push"; the index lists it |
 | `content` | Concise statement, choice, observation, or tentative pattern |
-| `context`, `reason` | When it applies and its stated/evidence-based rationale; absent reasons stay blank |
+| `context`, `reason` | The situation it holds in, in words, and its stated/evidence-based rationale; absent reasons stay blank |
 | `scope`, `project` | Global across projects, or limited to one project key (see [project identity](projects.md#project-identity)) |
 | `source` | Explicit user statement, observed action, or inferred pattern |
 | `evidence`, `evidence_ids` | Concrete observation note, or the user's own words for an explicit memory; only inferred patterns cite supporting memory IDs |
@@ -27,6 +27,7 @@ plain words, see [how it works](how-it-works.md).
 | `status` | Confirmed, tentative, stale after supporting evidence changes, or superseded after the user replaced it; a reply gives a tentative memory a `note` saying not to apply it unasked |
 | `superseded_by` | ID of the replacing memory when superseded, otherwise null |
 | `until`, `ended` | The [condition](#conditions) it holds until, if any: a `date`, a `tag` with its `project`, or a `text`; and, once that has ended, when, how and on what evidence |
+| `applies_to` | The [targets](#targets): the commands and paths it is needed at, if any |
 | `id`, timestamps | Stable UUID v4 identity and creation/update time |
 
 `content` holds at most 4,000 characters and `context`, `reason` and
@@ -253,6 +254,39 @@ memory; for a date that passes, review's `ended_support` group lists them.
 A restatement (`confirms`) with another condition is refused: changing a
 condition is an `update`.
 
+## Targets
+
+A memory may name the steps it is needed at: `record` and `update` take
+`applies_to`, at most 8 targets, each exactly one of `command` or `path`
+(CLI `--applies-to-command` and `--applies-to-path`, each repeatable).
+
+- **A command** is written as typed, such as `git push` or
+  `cargo test -p <crate>`. A program alone means every use of it, and a
+  placeholder (`<name>` or `$VAR`) stands for one word, or one path
+  component inside a path.
+- **A path** is a file, or a folder ending in `/` for everything under it,
+  relative to the repository root.
+
+The recording agent fills them from what the memory is about, and leaves
+them empty for a memory needed at no particular step. A memory with
+targets is matched at command and file steps only through them. The store
+keeps them sorted and deduplicated, and promises no order; `record`'s reply
+shows how each one was read. More than 8 after deduplication are refused,
+never cut. Existing memories get none on upgrade: only a write adds them.
+
+On `update` a list replaces the targets, `[]` or `null` clears them (CLI
+`--no-applies-to`), and leaving the field out keeps them. Changing only the
+targets keeps who the memory came from, its status and when it was last
+confirmed, as rewording does. The other writes each have a rule, so no
+target is dropped silently:
+
+- The same memory recorded with other targets is held back as similar:
+  to change a memory's targets, update it.
+- `confirms` takes none or the confirmed memory's own, and keeps them.
+- A merge takes the given targets and every merged memory's, at most 8 in
+  all, and is refused past that.
+- `supersedes` alone takes only the targets given with it.
+
 ## History
 
 Every change to a memory adds an event to its history, in the same
@@ -390,10 +424,12 @@ passages are worked out again whenever the memory is indexed.
   Applying from the CLI counts as your confirmation of every explicit memory
   in the file. Conflicts abort by default;
   `keep-store` keeps the store's version and `use-file` takes the file's.
-- Exports are format version 3 and carry each memory's title, its
-  condition (`until`) and, once that has ended, its end (`ended`: when, how,
-  the evidence and the conversation). An older user-memory refuses a version
-  3 file rather than drop an end. Version 2 files import unchanged. A date
+- Exports are format version 4 and carry each memory's title, its
+  condition (`until`), once that has ended, its end (`ended`: when, how,
+  the evidence and the conversation), and its targets (`applies_to`). An
+  older user-memory refuses a version 4 file rather than drop the targets.
+  Version 2 and 3 files import unchanged, with no targets. A memory whose
+  targets differ from the file's counts as changed. A date
   that has passed imports as it was, leaving the memory out of force. Ends
   merge as a union whatever `on_conflict` says: an end is added where the
   memory, after the import, has the file's condition and no end of its own,
