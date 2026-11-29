@@ -68,7 +68,8 @@ libraries.
 
 `just check-release` runs clippy again in the release profile, the build
 users get. Code compiled only in debug builds, the seams the tests steer
-it through (`USER_MEMORY_TEST_VERSION`, the relay, the pauses and stalls),
+it through (`USER_MEMORY_TEST_VERSION`, the relay, the pauses and stalls,
+the session clock),
 can leave a variable, import or function unused there, which the debug
 lints cannot see. CI runs it after `just check` on Linux, macOS and Windows; `just check`
 leaves it out because it checks every crate again. Run it before a change
