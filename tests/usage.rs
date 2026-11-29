@@ -1313,6 +1313,17 @@ fn a_refused_body_sent_whole_gets_its_answer_not_a_reset() {
         failed.len(),
         cases.len() * REFUSED_RUNS
     );
+    // A request with no body, as the health check and a token's own scope
+    // are, keeps its connection.
+    for (path, token) in [("", None), ("auth/token", Some(SHARED))] {
+        let mut get = client.get(format!("http://{}/{path}", host.address));
+        if let Some(token) = token {
+            get = get.bearer_auth(token);
+        }
+        let answer = runtime.block_on(get.send()).unwrap();
+        assert_eq!(answer.status(), 200, "/{path}");
+        assert_eq!(answer.headers().get("connection"), None, "/{path}");
+    }
     // A request whose body is read keeps its connection.
     let read = runtime
         .block_on(
