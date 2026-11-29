@@ -53,8 +53,10 @@ pub(in crate::memory) fn prefix(anchor: bool) -> u8 {
 }
 
 /// The file the delivery index is written to starts with this, its format
-/// in the last byte: 2 added the header of [`Header`], 3 its dates.
-const MAGIC: &[u8; 8] = b"UMDELIV3";
+/// in the last byte: 2 added the header of [`Header`], 3 its dates, 4 the
+/// anchors of memories' targets (#326), which a reader of 3 would match as
+/// words.
+const MAGIC: &[u8; 8] = b"UMDELIV4";
 
 /// The file format this code writes and reads, as a client names it to a
 /// server (#180).

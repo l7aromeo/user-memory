@@ -70,7 +70,7 @@ impl Field {
 }
 
 /// The fields of a memory that hold its words.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(in crate::memory) struct Text<'a> {
     pub(in crate::memory) memory_type: &'a str,
     pub(in crate::memory) category: &'a str,
@@ -79,6 +79,8 @@ pub(in crate::memory) struct Text<'a> {
     pub(in crate::memory) context: &'a str,
     pub(in crate::memory) reason: &'a str,
     pub(in crate::memory) evidence: &'a str,
+    /// The actions it is needed at (see [`crate::memory::target`]).
+    pub(in crate::memory) targets: Vec<crate::memory::target::Target>,
 }
 
 /// How the keyword index stores `stem`: the lowercase hex of its UTF-8

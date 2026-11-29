@@ -85,6 +85,16 @@ pub(super) fn column(targets: &[AppliesTo]) -> String {
     serde_json::to_string(targets).expect("targets serialize as JSON")
 }
 
+/// The targets of `given` the parser reads, for the keyword index; an
+/// entry of neither or both kinds, which no write stores, gives none.
+pub(super) fn targets(given: &[AppliesTo]) -> Vec<Target> {
+    given
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| entry.target(index).ok())
+        .collect()
+}
+
 /// The targets a column's text holds.
 pub(super) fn from_column(text: &str) -> serde_json::Result<Vec<AppliesTo>> {
     serde_json::from_str(text)

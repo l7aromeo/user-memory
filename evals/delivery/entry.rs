@@ -28,6 +28,7 @@ mod memory {
     pub mod delivery;
     pub mod in_force;
     pub mod matcher;
+    pub mod target;
     pub mod words;
     pub mod index {
         pub mod passages;
