@@ -1238,7 +1238,8 @@ async fn run(mut cli: Cli) -> Result<()> {
             println!("{}", memory::record(&db, input)?);
         }
         Command::Review(mut input) => {
-            // Keeping a group typed on the command line is the user's choice.
+            // Keeping a group, or saying memories need no targets, typed on
+            // the command line is the user's choice.
             input.user_confirmed = true;
             println!(
                 "{}",

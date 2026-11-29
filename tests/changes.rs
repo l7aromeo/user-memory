@@ -237,6 +237,13 @@ fn keep(s: &Store) {
     });
 }
 
+fn no_targets(s: &Store) {
+    let id = s.record("Writes in short sentences", &[]);
+    s.expect("a memory needing no targets", false, || {
+        s.value(&["review", "--no-targets", &id]);
+    });
+}
+
 fn link(s: &Store) {
     s.record("Builds with make", &[]);
     let mut serve = Serve::spawn(s.command(&["serve"]));
@@ -455,6 +462,7 @@ const PATHS: &[(&str, Case)] = &[
     ("write::end_condition", end_condition),
     ("write::forget", forget),
     ("review::keep", keep),
+    ("review::no_targets", no_targets),
     ("links::link", link),
     ("usage::write_uses", write_uses),
     ("embedding::drop_vectors", drop_vectors),

@@ -57,7 +57,10 @@ are its `applies_to` column: a JSON list of `{"command": …}` and
 `{"path": …}` objects in their stored form, sorted, `[]` for none. The
 migration gives every memory `[]`. A change of the targets is recorded in
 the history, counted as a change and queued for the keyword index, as a
-change of the content is.
+change of the content is. Since schema version 18, `memory_no_targets`
+holds the memories the user said need no targets (review's `no_targets`),
+one row each with when; a row goes when the memory is forgotten or its
+targets are set.
 
 ### Writing from another program
 

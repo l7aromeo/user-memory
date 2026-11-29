@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 pub(super) mod kept;
 mod pairs;
+pub(super) mod targets;
 
 /// Groups returned unless asked otherwise: a few for the user to decide on
 /// at a time.
@@ -55,7 +56,11 @@ pub struct Review {
     #[arg(long = "keep")]
     #[serde(default)]
     pub keep: Vec<MemoryRef>,
-    /// True only when the user, in this conversation, chose to leave the memories in keep as they are. A message they typed, even mid-turn, or an answer they picked counts.
+    /// Memories of an untargeted group the user said need no targets, full ids or the index's 8 characters: each is recorded, so review stops proposing targets for it until targets are set. Needs user_confirmed.
+    #[arg(long = "no-targets")]
+    #[serde(default)]
+    pub no_targets: Vec<MemoryRef>,
+    /// True only when the user, in this conversation, chose to leave the memories in keep as they are, or said the memories in no_targets need none. A message they typed, even mid-turn, or an answer they picked counts.
     #[arg(skip)]
     #[serde(default)]
     pub user_confirmed: bool,
@@ -102,6 +107,42 @@ fn keep(db: &Path, input: &Review, kept: &mut usize) -> Result<Option<String>> {
     Ok(None)
 }
 
+/// Most memories one no_targets names: as many as `keep` takes, a group's
+/// members and those the user picked after reading the rest.
+const NO_TARGETS_LIMIT: usize = KEEP_LIMIT;
+
+/// Why `no_targets` cannot be applied, or `None` once each of its memories
+/// is recorded as needing no targets; how many were new goes to `added`.
+fn no_targets(db: &Path, input: &Review, added: &mut usize) -> Result<Option<String>> {
+    if !input.user_confirmed {
+        return Ok(Some(
+            "Recording that memories need no targets needs the user's choice: pass user_confirmed when the user said they need none.".into(),
+        ));
+    }
+    let mut members = input.no_targets.clone();
+    let conn = connect(db)?;
+    let tx = write(&conn)?;
+    if let Some(reason) = resolve_all(&tx, &mut members)? {
+        return Ok(Some(reason));
+    }
+    let members: Vec<Uuid> = uuids(&members)
+        .into_iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if members.len() > NO_TARGETS_LIMIT {
+        return Ok(Some(format!(
+            "no_targets names at most {NO_TARGETS_LIMIT} memories"
+        )));
+    }
+    match targets::decline(&tx, &members)? {
+        Ok(new) => *added = new,
+        Err(reason) => return Ok(Some(reason)),
+    }
+    tx.commit()?;
+    Ok(None)
+}
+
 /// Members listed per group. A larger group of duplicates or stale patterns
 /// lists its closest members and says how many it left out; overlap groups
 /// never grow past it.
@@ -127,7 +168,7 @@ const REVIEW_ENDED_DAYS: u32 = 30;
 /// or a fix that was coming has had time to come.
 const OPEN_CONDITION_DAYS: u32 = 60;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Kind {
     /// First, since session start's message points the user here.
     Recent,
@@ -135,6 +176,11 @@ enum Kind {
     Ended,
     /// Then: a note agents ran past no longer holds, which the user checks.
     Stopped,
+    /// Then the targets that reach a memory badly, since delivery costs
+    /// every session, before the memories with none.
+    NarrowTargets,
+    BroadTargets,
+    Untargeted,
     Duplicate,
     Redundant,
     Shared,
@@ -149,6 +195,9 @@ impl Kind {
         match self {
             Self::Recent => "recent",
             Self::Stopped => "stopped",
+            Self::NarrowTargets => "narrow_targets",
+            Self::BroadTargets => "broad_targets",
+            Self::Untargeted => "untargeted",
             Self::Duplicate => "duplicate",
             Self::Redundant => "redundant",
             Self::Shared => "shared",
@@ -168,6 +217,21 @@ impl Kind {
                 return format!(
                     "Agents ran past these notes' holds, unchanged, in {HOLD_OVERRIDES} sessions in a row, so they no longer hold a command back and are shown after it runs. Show them to the user: confirm one to make it hold again, change it, or forget it, only with their yes."
                 );
+            }
+            Self::NarrowTargets => {
+                return format!(
+                    "Read in {} or more sessions since their targets were set, and never shown at a step: the targets may miss the steps they are needed at. Propose broader ones, such as the program alone or the folder, and update applies_to only with the user's yes.",
+                    targets::NARROW_READS
+                );
+            }
+            Self::BroadTargets => {
+                return format!(
+                    "Shown or held in {} or more sessions since their targets were set, and never read: the targets may fire where the memory does not apply; overridden counts the sessions that ran past its hold. Show them to the user and change nothing unless they ask.",
+                    targets::BROAD_SHOWN
+                );
+            }
+            Self::Untargeted => {
+                "Memories with no targets, rules first, most often read where no hook showed them. Propose the commands or paths each is needed at, or none, from its whole text (spans are hints). Show the user the batch; with their yes, update each with applies_to alone, and pass the ones they say need none in review's no_targets."
             }
             Self::Duplicate => {
                 "These say the same thing. With the user's approval, merge them by recording one memory that supersedes them all, or forget the extras."
@@ -402,9 +466,18 @@ pub fn review(db: &Path, input: &Review) -> Result<Value> {
         let (model, dimensions) = config.identity();
         (model.to_owned(), dimensions)
     });
+    let mut declined = 0;
+    if !input.no_targets.is_empty()
+        && let Some(reason) = no_targets(db, input, &mut declined)?
+    {
+        return Ok(json!({"no_targets":false,"reason":reason}));
+    }
     let mut groups = review_with(&connect(db)?, input, identity.as_ref())?;
     if !input.keep.is_empty() {
         groups["kept"] = json!(kept);
+    }
+    if !input.no_targets.is_empty() {
+        groups["no_targets"] = json!(declined);
     }
     Ok(groups)
 }
@@ -614,6 +687,40 @@ fn review_with(
     if !stopped.is_empty() {
         groups.push((Kind::Stopped, stopped, left_out));
     }
+    // The targets kinds: each member's use, and its targets or spans.
+    let uses = targets::uses(conn)?;
+    let declined = targets::declined(conn)?;
+    let in_force = |i: usize| {
+        let m = &memories[i];
+        matches!(m.status.as_str(), "confirmed" | "tentative") && !out_of_force.contains(&m.id)
+    };
+    let mut fields: HashMap<(Kind, usize), Value> = HashMap::new();
+    for (kind, listed) in [
+        (
+            Kind::NarrowTargets,
+            targets::narrow(&memories, &in_force, &uses),
+        ),
+        (
+            Kind::BroadTargets,
+            targets::broad(&memories, &in_force, &uses),
+        ),
+        (
+            Kind::Untargeted,
+            targets::untargeted(&memories, &in_force, &uses, &declined),
+        ),
+    ] {
+        let mut members = listed.members;
+        let left_out = members.len().saturating_sub(MAX_MEMBERS);
+        members.truncate(MAX_MEMBERS);
+        for (i, extra) in listed.fields {
+            if members.contains(&i) {
+                fields.insert((kind, i), extra);
+            }
+        }
+        if !members.is_empty() {
+            groups.push((kind, members, left_out));
+        }
+    }
     let newest = |members: &[usize]| members.iter().map(|&i| recency(&memories[i])).max();
     let smallest = |members: &[usize]| members.iter().map(|&i| memories[i].id).min();
     groups.sort_by(|(ka, a, _), (kb, b, _)| {
@@ -642,6 +749,11 @@ fn review_with(
                     if kind == Kind::Stopped {
                         member["overrides"] = json!(runs[&m.id.to_string()]);
                     }
+                    if let Some(Value::Object(extra)) = fields.get(&(kind, i)) {
+                        for (key, value) in extra {
+                            member[key] = value.clone();
+                        }
+                    }
                     member
                 })
                 .collect();
@@ -658,6 +770,26 @@ fn review_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The review these tests check: the consolidation and condition
+    /// kinds, without the targets kinds that every untargeted store gets
+    /// (`tests/review_targets.rs` checks those through the binary).
+    fn review_with(
+        conn: &rusqlite::Connection,
+        input: &Review,
+        identity: Option<&(String, i64)>,
+    ) -> Result<Value> {
+        let mut found = super::review_with(conn, input, identity)?;
+        if let Some(groups) = found["groups"].as_array_mut() {
+            groups.retain(|g| {
+                !matches!(
+                    g["kind"].as_str(),
+                    Some("narrow_targets" | "broad_targets" | "untargeted")
+                )
+            });
+        }
+        Ok(found)
+    }
     use crate::memory::similar::{DraftVector, built_in, save_vector};
     use rusqlite::{Connection, params};
 
@@ -827,6 +959,7 @@ mod tests {
                 projects: Vec::new(),
                 max_groups: 20,
                 keep: Vec::new(),
+                no_targets: Vec::new(),
                 user_confirmed: false,
             },
             None,
@@ -946,6 +1079,7 @@ mod tests {
                 projects: Vec::new(),
                 max_groups: 1,
                 keep: Vec::new(),
+                no_targets: Vec::new(),
                 user_confirmed: false,
             },
             None,
@@ -984,6 +1118,7 @@ mod tests {
             projects: project.map(str::to_owned).into_iter().collect(),
             max_groups: 20,
             keep: Vec::new(),
+            no_targets: Vec::new(),
             user_confirmed: false,
         };
         let id = identity();
@@ -1039,6 +1174,7 @@ mod tests {
                     projects: projects.iter().map(|p| (*p).to_owned()).collect(),
                     max_groups: 20,
                     keep: Vec::new(),
+                    no_targets: Vec::new(),
                     user_confirmed: false,
                 },
                 None,
@@ -1155,6 +1291,7 @@ mod tests {
                     projects: vec!["lab".into(), "shop".into()],
                     max_groups: 20,
                     keep: Vec::new(),
+                    no_targets: Vec::new(),
                     user_confirmed: false,
                 },
                 None,
@@ -1316,6 +1453,7 @@ mod tests {
                 projects: Vec::new(),
                 max_groups: 20,
                 keep: Vec::new(),
+                no_targets: Vec::new(),
                 user_confirmed: false,
             },
             None,
@@ -1591,13 +1729,15 @@ mod tests {
                 ]
             );
         }
+        // Through the unfiltered review: the limit counts every kind.
         let review = |max_groups| {
-            review_with(
+            super::review_with(
                 &conn,
                 &Review {
                     projects: Vec::new(),
                     max_groups,
                     keep: Vec::new(),
+                    no_targets: Vec::new(),
                     user_confirmed: false,
                 },
                 None,
@@ -1616,6 +1756,7 @@ mod tests {
                 projects: vec!["~/lab".into()],
                 max_groups: 5,
                 keep: Vec::new(),
+                no_targets: Vec::new(),
                 user_confirmed: false,
             },
             None,
@@ -1643,6 +1784,7 @@ mod tests {
                 projects: Vec::new(),
                 max_groups: 5,
                 keep: Vec::new(),
+                no_targets: Vec::new(),
                 user_confirmed: false,
             },
             None,
@@ -1696,11 +1838,18 @@ mod tests {
                 projects: vec!["lab".into()],
                 max_groups: 5,
                 keep: Vec::new(),
+                no_targets: Vec::new(),
                 user_confirmed: false,
             },
         )
         .unwrap();
-        assert_eq!(found["groups"].as_array().unwrap().len(), 1);
+        let kinds: Vec<&str> = found["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["untargeted", "duplicate"]);
         assert_eq!(std::fs::read(&db).unwrap(), before);
     }
 
@@ -1948,6 +2097,7 @@ mod tests {
             projects: projects.iter().map(|p| (*p).to_owned()).collect(),
             max_groups: MAX_GROUPS,
             keep: Vec::new(),
+            no_targets: Vec::new(),
             user_confirmed: false,
         };
         let identity = kept_identity();

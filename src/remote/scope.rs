@@ -30,7 +30,7 @@ pub const TOOLS: &[(&str, Need)] = &[
     ("update", Need::Write),
     ("forget", Need::Write),
     ("import", Need::Write),
-    ("review", Need::WriteWith(&["keep"])),
+    ("review", Need::WriteWith(&["keep", "no_targets"])),
     ("index", Need::Read),
     ("read", Need::Read),
     ("search", Need::Read),
@@ -336,12 +336,14 @@ mod tests {
             "export",
             args(json!({"name": "b.json", "overwrite": true})).as_ref()
         ));
-        assert!(writes(
-            "review",
-            args(json!({"keep": ["0123abcd"]})).as_ref()
-        ));
-        for unset in [json!({}), json!({"keep": []}), json!({"keep": null})] {
-            assert!(!writes("review", args(unset).as_ref()));
+        for input in ["keep", "no_targets"] {
+            assert!(
+                writes("review", args(json!({input: ["0123abcd"]})).as_ref()),
+                "{input}"
+            );
+            for unset in [json!({}), json!({input: []}), json!({input: null})] {
+                assert!(!writes("review", args(unset).as_ref()), "{input}");
+            }
         }
     }
 }

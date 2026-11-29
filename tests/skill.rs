@@ -339,6 +339,41 @@ fn seed(home: &Path, db: &Path) {
         )
         .unwrap();
     }
+    // Targets read where they were never shown, and targets shown where
+    // the memory was never read: one narrow and one broad (#326).
+    for (title, command, sessions, read) in [
+        ("Tag releases from main", "git tag", 3, true),
+        ("Ask before any git command", "git", 10, false),
+    ] {
+        let out = binary(home, db)
+            .args([
+                "record",
+                "--type",
+                "preference",
+                "--category",
+                "git",
+                "--scope",
+                "global",
+                "--title",
+                title,
+                "--content",
+                title,
+                "--applies-to-command",
+                command,
+            ])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let recorded: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let id = recorded["id"].as_str().unwrap().to_owned();
+        for session in 0..sessions {
+            conn.execute(
+                "INSERT INTO memory_use (memory,project,origin,at,read,recorded,shown,held,overridden,seq) VALUES (?1,'lab',?2,CURRENT_TIMESTAMP,?3,0,?4,NULL,NULL,(SELECT coalesce(max(seq),0)+1 FROM memory_use))",
+                rusqlite::params![id, format!("claude:session/{command}-{session}"), read, !read],
+            )
+            .unwrap();
+        }
+    }
 }
 
 /// Drives `serve` through `tools/list` and `calls`; returns the tool list and
@@ -502,7 +537,10 @@ fn surface(root: &TempDir) -> Surface {
                 "redundant",
                 "shared",
                 "stale",
-                "stopped"
+                "stopped",
+                "narrow_targets",
+                "broad_targets",
+                "untargeted"
             ]
             .map(str::to_owned)
         ),

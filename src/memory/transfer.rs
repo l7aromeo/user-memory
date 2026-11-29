@@ -362,6 +362,18 @@ fn distinct_pairs(conn: &Connection) -> Result<Vec<(Uuid, Uuid)>> {
         .collect())
 }
 
+/// The memories the user said need no targets, in id order.
+fn no_targets(conn: &Connection) -> Result<Vec<Uuid>> {
+    let ids = conn
+        .prepare("SELECT memory FROM memory_no_targets ORDER BY memory")?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| Uuid::parse_str(id).ok())
+        .collect())
+}
+
 fn status_counts<'a>(statuses: impl Iterator<Item = &'a str>) -> Value {
     let mut counts = BTreeMap::from([
         ("confirmed", 0),
@@ -427,6 +439,14 @@ pub fn export_document(db: &Path, subset: &Subset) -> Result<(String, Value)> {
     summary["history"] = json!(events.len());
     document["memories"] = json!(memories);
     document["distinct_pairs"] = json!(pairs.iter().map(|(a, b)| [a, b]).collect::<Vec<_>>());
+    // The exported memories the user said need no targets.
+    let exported: HashSet<Uuid> = ids.iter().copied().collect();
+    let declined: Vec<Uuid> = no_targets(&conn)?
+        .into_iter()
+        .filter(|id| exported.contains(id))
+        .collect();
+    summary["no_targets"] = json!(declined.len());
+    document["no_targets"] = json!(declined);
     // The exported memories' events, oldest first; a file without this
     // section, such as a 0.9 export, imports as before.
     document["history"] = json!(events);
@@ -1254,6 +1274,28 @@ fn import(
         }
     }
 
+    // The file's memories the user said need no targets: each must be one
+    // of the file's memories with none, or it is dropped and counted.
+    let mut declines = BTreeSet::new();
+    let mut dropped_declines = 0;
+    for id in file
+        .get("no_targets")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+    {
+        let entry = id
+            .as_str()
+            .and_then(|s| Uuid::parse_str(s).ok())
+            .and_then(|id| rows.iter().find(|e| e.id == id));
+        match entry {
+            Some(entry) if entry.applies_to.is_empty() => {
+                declines.insert(entry.id);
+            }
+            _ => dropped_declines += 1,
+        }
+    }
+
     // The file's history of the memories being imported. Its events are
     // untrusted: one this store could not have written is skipped.
     let (mut events, mut events_skipped) = (Vec::new(), 0);
@@ -1402,6 +1444,7 @@ fn import(
     summary.insert("invalid".into(), json!(problems));
     summary.insert("will_stale".into(), json!(will_stale));
     summary.insert("dropped_distinct_pairs".into(), json!(dropped_pairs));
+    summary.insert("dropped_no_targets".into(), json!(dropped_declines));
     summary.insert("similar_to_existing".into(), json!(similar_to_existing));
     if replacements_missing > 0 {
         summary.insert("replacements_missing".into(), json!(replacements_missing));
@@ -1534,6 +1577,17 @@ fn import(
             "INSERT OR IGNORE INTO memory_distinct (a,b) VALUES (?1,?2)",
             params![a.to_string(), b.to_string()],
         )?;
+    }
+    // A decline goes in with a memory the import adds; for one the store
+    // already holds, the store's choice stands, so undoing the import,
+    // which removes what it added, removes the declines it brought.
+    for (entry, plan) in rows.iter().zip(&plans) {
+        if matches!(plan, Plan::Add) && declines.contains(&entry.id) {
+            tx.execute(
+                "INSERT OR IGNORE INTO memory_no_targets(memory) VALUES (?1)",
+                [entry.id.to_string()],
+            )?;
+        }
     }
     // The file's events go in after the import's own, marked with this
     // import, unless the store already holds the same event.
@@ -2150,7 +2204,7 @@ mod tests {
         assert!(!exported_events.is_empty());
         assert_eq!(
             summary,
-            json!({"memories":{"confirmed":3,"stale":1,"superseded":1,"tentative":1},"distinct_pairs":1,"history":exported_events.len()})
+            json!({"memories":{"confirmed":3,"stale":1,"superseded":1,"tentative":1},"distinct_pairs":1,"history":exported_events.len(),"no_targets":0})
         );
         // The deleted support staled its inference, which keeps the dangling id.
         assert!(first.contains(&inferred.to_string()));

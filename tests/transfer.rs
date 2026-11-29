@@ -524,13 +524,14 @@ fn agents_export_and_import_by_name_and_see_only_summaries() {
             ("review", json!({})),
         ],
     );
-    // Nothing to consolidate; only what was just recorded.
+    // Nothing to consolidate; only what was just recorded, and the
+    // memories with no targets yet.
     assert!(
         replies[4]["groups"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|group| group["kind"] == "recent"),
+            .all(|group| group["kind"] == "recent" || group["kind"] == "untargeted"),
         "{}",
         replies[4]
     );

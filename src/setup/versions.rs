@@ -272,6 +272,17 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
         lacks: "keeps no targets",
         for_agent: "Nothing was changed. Tell the user this memory server is too old to keep the steps a memory is needed at.",
     },
+    OptionFloor {
+        tool: "review",
+        field: "no_targets",
+        since: Version {
+            major: 0,
+            minor: 10,
+            patch: 2,
+        },
+        lacks: "cannot keep that a memory needs no targets",
+        for_agent: "Nothing was recorded. Tell the user this memory server is too old to keep that a memory needs no targets; review there proposes none.",
+    },
 ];
 
 /// The floor this build applies for an input from release `since`: that
