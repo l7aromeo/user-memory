@@ -18,7 +18,7 @@ settings and the embedding setting. For the installer's options, see
 | `--url URL --token-file PATH` | Connect to a remote memory server instead of a local store |
 | `--db PATH` | Local store path (default `~/.local/share/user-memory/memories.sqlite3`; `%LOCALAPPDATA%\user-memory\memories.sqlite3` on Windows) |
 | `--client codex\|claude\|both` | Which clients to connect (default: every installed one) |
-| `--no-hooks` / `--hooks` | Remove or restore both session hooks; remembered |
+| `--no-hooks` / `--hooks` | Remove or restore the session hooks, which give the conversation origin, the index, change notices, pushes, holds and tag ends ([turn parts off](install.md#turn-parts-off)); remembered |
 | `--no-skill` / `--skill` | Remove or restore the skill; remembered |
 | `--no-instructions` / `--instructions` | Remove or restore the rules in the clients' instruction files; remembered |
 | `--no-update-check` / `--update-check` | Stop or restart doctor's check for a newer release; remembered |

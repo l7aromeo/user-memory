@@ -113,7 +113,7 @@ It checks the store or server and everything setup installed
 |---|---|
 | The agent recorded something wrong | Ask it to update the memory, or run `user-memory update <id> --content …` with the id the index shows. |
 | The same thing is stored twice | Ask: "review my memories". |
-| A conversation taught the agent things you do not want kept | Ask: "forget what we discussed in that chat", or run `user-memory forget --origin <origin>`. |
+| A conversation taught the agent things you do not want kept | Ask: "forget what we discussed in that chat", or run `user-memory forget --origin <origin>`. Without the session hooks its memories have no origin: forget each by its id. |
 | Search finds only memories that share your words | Semantic search is off. See [semantic search](server.md#semantic-search). |
 | The agent asks before recording something as global | Since 0.5 it must. Say yes only if it holds in every project; otherwise ask it to record the memory for this project. |
 | A session in a parent folder does not see a repository's memories | List the repository with `user-memory project-id --include <folder>`, or ask the agent to link it ([projects](projects.md)). |

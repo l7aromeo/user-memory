@@ -310,7 +310,7 @@ Each choice is remembered by later runs of setup and the installer.
 
 | Command | Effect | Undo |
 |---|---|---|
-| `user-memory setup --no-hooks` | No index at session start and no change notices. | `--hooks` |
+| `user-memory setup --no-hooks` | No conversation origin, so what an agent records can't be forgotten by conversation. No index or project rules at session start, in subagents or after compaction (an agent can still call `index`), no change notices, pushes or holds, and its sessions end no tag condition ([session hooks](clients.md#session-hooks)). | `--hooks` |
 | `user-memory setup --no-skill` | Removes the user-memory skill. | `--skill` |
 | `user-memory setup --no-instructions` | Removes your rules from Claude Code's and Codex's instruction files. | `--instructions` |
 | `user-memory setup --no-update-check` | doctor stops asking GitHub whether a newer release exists. `USER_MEMORY_NO_UPDATE_CHECK=1` does the same for one run. | `--update-check` |
