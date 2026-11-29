@@ -62,7 +62,8 @@ HALF_LIVES = [2.0, 5.0, 10.0]
 # Whether a push needs an anchor of the action (#125's named change).
 ANCHOR_RULES = [False, True]
 # Shapes of memory the report breaks down, and how a delivery is classed.
-SHAPES = ("note", "trap", "lesson", "decision", "rule", "merged", "look-alike", "carried", "filler")
+SHAPES = ("note", "program note", "trap", "lesson", "decision", "rule", "merged", "look-alike", "carried",
+          "short", "filler")
 HOWS = ("now", "late", "about", "elsewhere")
 # Budgets of #125.
 PUSH_PRECISION = 0.8
@@ -308,6 +309,13 @@ def report(title, total, by_kind):
         if total[f"delivered|shape:{shape}"] or n:
             print(f"    {shape:<10} {fmt(p)} /{total[f'delivered|shape:{shape}']:<5} "
                   f"{fmt(r(total[f'found|shape:{shape}'], n))} /{n}")
+    print(f"  needs whose memory holds only the program name of their action: found "
+          f"{total['found|program only']} of {total['needed|program only']}, in time "
+          f"{total['in time|program only']}; by shape " + ", ".join(
+              f"{shape} {total[f'found|program only {shape}']} of {total[f'needed|program only {shape}']}"
+              for shape in SHAPES if total[f"needed|program only {shape}"]))
+    for key in sorted(k for k in total if k.startswith("missed program only|")):
+        print(f"    missed {total[key]}x  {key.split('|', 1)[1]}")
     print("  subject     recall   " + "  ".join(metrics.__dict__[w].ljust(7) for w in ("EARLY", "ON_TIME", "LATE", "NEVER")))
     for subject in ("command", "trap", "failure", "file", "component", "rule"):
         n = total[f"needed|subject:{subject}"]

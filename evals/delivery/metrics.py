@@ -342,6 +342,10 @@ def evaluate(task, matched, memories, bars, earlier=None):
         groups = [f"subject:{need['subject']}", f"shape:{shape}"]
         if need["subject"] not in OUTSIDE:
             groups.append("all")
+            if program_only(need, point, matched):
+                groups += ["program only", f"program only {shape}"]
+                if when == NEVER:
+                    counts[f"missed program only|{task['id']}: {memories[need['memory']]['title']}"] += 1
             groups.extend(f"script {how}" for how in invocation(actions[need["action"]]))
             # The matcher's own recall: needs whose point an anchor can match.
             if point.get("anchored"):
@@ -365,6 +369,16 @@ def evaluate(task, matched, memories, bars, earlier=None):
             counts["held before its action"] += need["action"] - 0.5 in at
     earlier.update(shown)
     return counts
+
+
+def program_only(need, point, matched):
+    """Whether a need's memory holds no anchor of its action but the
+    action's program name (#302): as its own action matched it, or, when
+    it was no candidate there, as the world wrote it."""
+    here = [c for c in matched[need["action"]] if c["id"] == need["memory"]]
+    if here:
+        return any(c.get("program_only") for c in here)
+    return bool(point.get("program"))
 
 
 # Why a need was never delivered, from what its own action matched.
