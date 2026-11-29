@@ -41,6 +41,7 @@ mod selection;
 pub(crate) mod served_titles;
 mod similar;
 mod stamps;
+pub(crate) mod target;
 mod titles;
 mod transfer;
 mod undo;

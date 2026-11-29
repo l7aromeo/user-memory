@@ -361,6 +361,16 @@ fn segments(line: &str) -> Vec<Segment> {
         .collect()
 }
 
+/// The words of each command of `line`, as [`segments`] reads them, for
+/// reading a memory's command target ([`super::target`]), which refuses a
+/// redirection before it gets here.
+pub(in crate::memory) fn command_words(line: &str) -> Vec<Vec<String>> {
+    segments(line)
+        .into_iter()
+        .map(|segment| segment.words)
+        .collect()
+}
+
 /// One command of a line, as [`segments`] gives it: its words, and each
 /// file a redirection of it reads or writes.
 #[derive(Default)]
@@ -635,7 +645,7 @@ fn reads_script(words: &[Word]) -> bool {
 
 /// Where a segment's program is: its first word that neither sets a
 /// variable for it nor wraps it ([`WRAPPERS`]).
-fn program_start(words: &[String]) -> Option<usize> {
+pub(in crate::memory) fn program_start(words: &[String]) -> Option<usize> {
     words
         .iter()
         .position(|word| !assignment(word) && !WRAPPERS.contains(&word.as_str()))
@@ -773,7 +783,7 @@ fn script_file(interpreter: &Interpreter, args: &[String]) -> Option<usize> {
 /// A program's name as a memory names it: the file name of its path,
 /// split at `/` or `\`, lowercased and without [`WINDOWS_PROGRAM`], so
 /// `C:\tools\rg.exe` is `rg` and reads as `rg` does.
-fn program_name(program: &str) -> String {
+pub(in crate::memory) fn program_name(program: &str) -> String {
     let name = program
         .rsplit(['/', '\\'])
         .next()
