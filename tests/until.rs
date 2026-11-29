@@ -1039,6 +1039,10 @@ const READS_EVERY_STATUS: &[(&str, &str)] = &[
     ("migrate::to_v7", "a migration step"),
     ("migrate::to_v14", "a migration step"),
     (
+        "migrate::to_v16",
+        "a migration step: its triggers refuse a key any memory holds, ended or not",
+    ),
+    (
         "overview::render_listed",
         "whether the store holds any memory at all",
     ),

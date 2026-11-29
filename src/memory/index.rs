@@ -50,9 +50,9 @@ use stems::{Field, Stems, Text, stamp, token};
 ///   since it last looked. Writes keep the newest [`CHANGES_KEPT`].
 ///
 /// The triggers keep the keys, the queue and the log in step with any
-/// write, whichever program makes it. A memory replaced through
-/// `INSERT OR REPLACE` loses its old key on insert, as SQLite fires no
-/// delete trigger for it. A changed memory already queued is queued by an
+/// write, whichever program makes it. No `REPLACE` takes a memory's key,
+/// since the store refuses a row put over a memory's id or rowid (see
+/// `schema::SCHEMA`). A changed memory already queued is queued by an
 /// upsert, not `INSERT OR IGNORE`: the update's own conflict clause, such as
 /// `UPDATE OR ABORT`, replaces the clauses of the statements in its
 /// triggers, but not an upsert's.

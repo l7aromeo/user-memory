@@ -14,7 +14,7 @@ use uuid::Uuid;
 /// previous version in `migrate.rs`: `IF NOT EXISTS` keeps an older table or
 /// trigger as it was, so connecting refuses a store from another version
 /// instead of half upgrading it.
-pub(super) const SCHEMA_VERSION: i64 = 15;
+pub(super) const SCHEMA_VERSION: i64 = 16;
 
 /// The tables and the triggers that stale inferred patterns when their
 /// support weakens: a supporting memory deleted; one changed in what it
@@ -37,6 +37,19 @@ pub(super) const SCHEMA_VERSION: i64 = 15;
 /// or tentative and not out of force ([`live`]). Every reader that shows
 /// memories applies that test, so no channel can miss an end; the view
 /// selects `rowid`, which the store reads.
+///
+/// No statement replaces a memory's row (#164). SQLite deletes the row a
+/// `REPLACE` conflict removes without its delete triggers, so the staling,
+/// the history's forget and the index's removal would not run, and with
+/// foreign keys on its conversations would go with it. A memory is one row
+/// under two keys, its id and its rowid (which numbers it in the keyword
+/// index): `memory_not_replaced` refuses an insert of either key a memory
+/// has, and `memory_key_not_taken` an update that gives a memory another's.
+/// With no rowid given, `NEW.rowid` before the insert is undefined by
+/// SQLite's docs, -1 in every version tested; any value that isn't a live
+/// memory's rowid passes, and every insert in the tests would fail if that
+/// changed. Each message names the next step; user-memory itself inserts
+/// only new ids and updates a memory in place.
 const SCHEMA: &str = concat!("CREATE TABLE IF NOT EXISTS memories (
     id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND substr(id,9,1)='-' AND substr(id,14,1)='-' AND substr(id,19,1)='-' AND substr(id,24,1)='-' AND substr(id,15,1)='4' AND substr(id,20,1) IN ('8','9','a','b') AND length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'),
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -92,6 +105,15 @@ WHEN (OLD.scope,OLD.project) IS NOT (NEW.scope,NEW.project) AND NOT (NEW.scope='
     UPDATE memories SET status='stale',updated_at=CURRENT_TIMESTAMP
     WHERE status!='superseded' AND EXISTS (SELECT 1 FROM json_each(evidence_ids) WHERE value=OLD.id)
     AND (scope!='project' OR project IS NOT NEW.project);
+END;
+CREATE TRIGGER IF NOT EXISTS memory_not_replaced BEFORE INSERT ON memories
+WHEN EXISTS (SELECT 1 FROM memories WHERE id=NEW.id OR rowid=NEW.rowid) BEGIN
+    SELECT RAISE(ABORT, 'memories: a memory already has this id or rowid; change an existing memory with UPDATE of its columns, never by inserting over its id or rowid');
+END;
+CREATE TRIGGER IF NOT EXISTS memory_key_not_taken BEFORE UPDATE OF id,rowid ON memories
+WHEN (NEW.id IS NOT OLD.id AND EXISTS (SELECT 1 FROM memories WHERE id=NEW.id))
+    OR (NEW.rowid IS NOT OLD.rowid AND EXISTS (SELECT 1 FROM memories WHERE rowid=NEW.rowid)) BEGIN
+    SELECT RAISE(ABORT, 'memories: this id or rowid belongs to another memory; change each memory with UPDATE of its columns, keeping its own id and rowid');
 END;
 CREATE TRIGGER IF NOT EXISTS memory_origin_removed AFTER DELETE ON memory_origins BEGIN
     UPDATE memories SET status='stale',updated_at=CURRENT_TIMESTAMP

@@ -713,7 +713,8 @@ fn session_start_prints_the_index_while_a_stale_marker_waits_for_a_writer() {
 
 // Another program's statement with its own conflict clause replaces the
 // clause of the statements its triggers run: the row a change leaves still
-// names the latest change and whether the memory is live.
+// names the latest change and whether the memory is live. One that would
+// replace a live memory's row is refused (#164) and counts nothing.
 #[test]
 fn a_statement_with_its_own_conflict_clause_still_counts_its_change() {
     let s = Store::new();
@@ -746,16 +747,25 @@ fn a_statement_with_its_own_conflict_clause_still_counts_its_change() {
             &b,
             format!("UPDATE OR IGNORE memories SET title='Ask before every push' WHERE id='{b}'"),
         ),
-        (
-            "INSERT OR REPLACE over a live memory",
-            &a,
-            "INSERT OR REPLACE INTO memories SELECT * FROM kept".to_owned(),
-        ),
     ] {
         conn.execute_batch(&sql)
             .unwrap_or_else(|err| panic!("{what}: {err}"));
         assert_eq!(row(id), (last(), None), "{what}");
     }
+    let before = (row(&a), last());
+    let refused = conn
+        .execute_batch("INSERT OR REPLACE INTO memories SELECT * FROM kept")
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("change an existing memory with UPDATE"),
+        "{refused}"
+    );
+    assert_eq!(
+        (row(&a), last()),
+        before,
+        "INSERT OR REPLACE over a live memory"
+    );
 }
 
 // The store's count of its changes is internal: no export names its tables

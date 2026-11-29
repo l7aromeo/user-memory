@@ -52,6 +52,36 @@ derived search tables that `reindex` can always rebuild: the
 `memory_vectors` for embeddings. Memory IDs are UUID strings; insertion order
 tracks recency.
 
+### Writing from another program
+
+Another program may read the store, insert a memory with a new id, update
+a memory's columns in place, and delete a memory. The store's triggers do
+for those writes what they do for user-memory's own: they keep the keyword
+index, the history and the change count in step and mark the patterns a
+change weakens stale.
+
+It may not replace a memory's row. SQLite deletes the row that a `REPLACE`
+conflict removes without running its delete triggers, so a pattern built
+on the memory would stay as it was, the history would have no `forget`,
+the memory's conversations would go with it when foreign keys are on, and
+its keyword index rows would stay. Since schema version 16 the store
+refuses each such statement and changes nothing:
+
+- an insert of an id or rowid a memory has: `INSERT OR REPLACE`,
+  `REPLACE INTO`, and also `INSERT OR IGNORE` and `INSERT … ON CONFLICT`,
+  since a trigger runs before SQLite looks at the conflict clause;
+- an update that gives a memory another memory's id or rowid, such as
+  `UPDATE OR REPLACE memories SET id=…`.
+
+```output
+memories: a memory already has this id or rowid; change an existing memory with UPDATE of its columns, never by inserting over its id or rowid
+memories: this id or rowid belongs to another memory; change each memory with UPDATE of its columns, keeping its own id and rowid
+```
+
+To change a memory, update its row; to replace it, delete it and insert
+the new one. user-memory itself only inserts new ids and updates a memory
+in place, so none of its commands meets these refusals.
+
 ## Write-ahead log
 
 The store runs in SQLite's write-ahead log (WAL) mode, so readers, such as
@@ -170,9 +200,9 @@ give.
   queued before it commits; a search first stems what another program left
   queued. An update of `memories` with any conflict clause (`OR ABORT`,
   `OR FAIL`, `OR ROLLBACK`, `OR IGNORE`, `OR REPLACE`) queues the memory
-  once and records its history like any other update. To change a memory,
-  update it; replacing its row (`INSERT OR REPLACE`, `REPLACE INTO`) skips
-  what its removal would do.
+  once and records its history like any other update, unless it would give
+  a memory another memory's id or rowid, which the store refuses
+  ([writing from another program](#writing-from-another-program)).
 - `search_state` records which stemming made the stored stems. A user-memory
   that stems differently, after an upgrade, does not read an index made by
   another: search reads and stems every memory itself, which is slower on a

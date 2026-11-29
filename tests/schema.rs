@@ -257,7 +257,7 @@ fn data(db: &Path, version: i64) -> Vec<Vec<String>> {
 /// The first schema version that records which memories sessions used.
 const USE_VERSION: i64 = 12;
 /// The schema version this binary writes, which a migration reaches.
-const LATEST: i64 = 15;
+const LATEST: i64 = 16;
 /// The first schema version that orders the writes of use.
 const SEQ_VERSION: i64 = 14;
 
@@ -1316,4 +1316,290 @@ fn first_review_after_upgrading_from(from: i64) {
     assert_eq!(state.len(), 1, "{state:?}");
     assert!(due.is_empty(), "{due:?}");
     assert_eq!(review(), first);
+}
+
+/// What another program's write could change in the store at `db`: every
+/// row of every table, the store id with it, and which row each memory is.
+fn whole_store(db: &Path) -> Vec<(String, Vec<String>)> {
+    let conn = Connection::open(db).unwrap();
+    let mut found = every_row(db);
+    found.push((
+        "store_changes".to_owned(),
+        rows(&conn, "SELECT * FROM store_changes"),
+    ));
+    found.push((
+        "memories by rowid".to_owned(),
+        rows(&conn, "SELECT rowid,id FROM memories ORDER BY rowid"),
+    ));
+    found
+}
+
+/// A store this binary made, holding two preferences from different
+/// conversations and a pattern inferred from both, with their ids.
+struct Layout {
+    dir: TempDir,
+    db: PathBuf,
+    tabs: String,
+    wrap: String,
+    pattern: String,
+}
+
+impl Layout {
+    fn new() -> Self {
+        let (dir, db) = fresh();
+        let mut layout = Layout {
+            dir,
+            db,
+            tabs: String::new(),
+            wrap: String::new(),
+            pattern: String::new(),
+        };
+        layout.tabs = layout.record(&["--content", "Indent with tabs", "--origin", "chat/1"]);
+        layout.wrap = layout.record(&["--content", "Wrap at 100", "--origin", "chat/2"]);
+        let (tabs, wrap) = (layout.tabs.clone(), layout.wrap.clone());
+        layout.pattern = layout.id(&[
+            "record",
+            "--type",
+            "pattern",
+            "--source",
+            "inferred",
+            "--category",
+            "style",
+            "--content",
+            "Cares about layout",
+            "--evidence-id",
+            &tabs,
+            "--evidence-id",
+            &wrap,
+        ]);
+        layout
+    }
+
+    /// Runs user-memory and returns the id its reply names.
+    fn id(&self, args: &[&str]) -> String {
+        let reply: serde_json::Value = serde_json::from_str(&self.ok(args)).unwrap();
+        reply["id"].as_str().unwrap().to_owned()
+    }
+
+    /// Records a style preference with `args` and returns its id.
+    fn record(&self, args: &[&str]) -> String {
+        self.id(&[
+            &["record", "--type", "preference", "--category", "style"][..],
+            args,
+        ]
+        .concat())
+    }
+
+    /// Runs user-memory, which must succeed, and returns what it printed.
+    fn ok(&self, args: &[&str]) -> String {
+        let out = user_memory(self.dir.path(), &self.db, args);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        stdout(&out)
+    }
+
+    fn rowid(&self, id: &str) -> i64 {
+        Connection::open(&self.db)
+            .unwrap()
+            .query_row("SELECT rowid FROM memories WHERE id=?1", [id], |r| r.get(0))
+            .unwrap()
+    }
+
+    fn column(&self, id: &str, column: &str) -> String {
+        Connection::open(&self.db)
+            .unwrap()
+            .query_row(
+                &format!("SELECT {column} FROM memories WHERE id=?1"),
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+}
+
+/// An id no memory of a [`Layout`] has.
+const UNUSED_ID: &str = "e0000009-0000-4000-8000-000000000009";
+
+// Another program that replaces a memory's row makes SQLite delete the old
+// row without its delete triggers: a pattern on it is not marked stale, its
+// history has no forget, its conversations go with foreign keys on, and its
+// keyword index rows stay (#164). A memory is one row under two keys, so
+// the store refuses each statement that would put a row over a memory's id
+// or rowid, with foreign keys on and off, names the next step, and changes
+// nothing. Giving a memory an id or rowid no memory has still passes.
+#[test]
+fn replacing_a_memorys_row_is_refused_and_changes_nothing() {
+    let layout = Layout::new();
+    let (tabs, wrap, pattern) = (&layout.tabs, &layout.wrap, &layout.pattern);
+    let tabs_row = layout.rowid(tabs);
+    let conn = Connection::open(&layout.db).unwrap();
+    let columns: Vec<String> = conn
+        .prepare("SELECT name FROM pragma_table_info('memories')")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let free_row: i64 = conn
+        .query_row("SELECT max(rowid)+100 FROM memories", [], |r| r.get(0))
+        .unwrap();
+    drop(conn);
+    let copied = columns
+        .iter()
+        .map(|c| match c.as_str() {
+            "title" | "content" => "'Indent with spaces'",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let all = columns.join(",");
+    const INSERTED: &str = "a memory already has this id or rowid; change an existing memory with UPDATE of its columns, never by inserting over its id or rowid";
+    const MOVED: &str = "this id or rowid belongs to another memory; change each memory with UPDATE of its columns, keeping its own id and rowid";
+    let refused = [
+        // Over its id, as the issue's statements do.
+        (
+            format!(
+                "INSERT OR REPLACE INTO memories({all}) SELECT {copied} FROM memories WHERE id='{tabs}'"
+            ),
+            INSERTED,
+        ),
+        (
+            format!("REPLACE INTO memories({all}) SELECT {copied} FROM memories WHERE id='{tabs}'"),
+            INSERTED,
+        ),
+        (
+            format!("UPDATE OR REPLACE memories SET id='{pattern}' WHERE id='{wrap}'"),
+            MOVED,
+        ),
+        // Over its rowid, with an id no memory has.
+        (
+            format!(
+                "INSERT OR REPLACE INTO memories(rowid,id,memory_type,category,title,content) VALUES ({tabs_row},'{UNUSED_ID}','fact','style','Indent with spaces','Indent with spaces')"
+            ),
+            INSERTED,
+        ),
+        (
+            format!("UPDATE OR REPLACE memories SET rowid={tabs_row} WHERE id='{wrap}'"),
+            MOVED,
+        ),
+    ];
+    let before = whole_store(&layout.db);
+    for foreign_keys in [false, true] {
+        for (sql, next) in &refused {
+            let conn = Connection::open(&layout.db).unwrap();
+            conn.pragma_update(None, "foreign_keys", foreign_keys)
+                .unwrap();
+            let refusal = conn.execute(sql, []).map(|_| ()).unwrap_err().to_string();
+            assert!(refusal.contains(next), "{sql}: {refusal}");
+            drop(conn);
+            assert_eq!(
+                whole_store(&layout.db),
+                before,
+                "{sql}, foreign keys {foreign_keys}"
+            );
+        }
+    }
+    // A key no memory has passes. Each is rolled back, since a memory moved
+    // to another id leaves its conversations behind, which foreign keys
+    // refuse; with them off, nothing but the triggers stands in the way.
+    for sql in [
+        format!("UPDATE memories SET id='{UNUSED_ID}' WHERE id='{wrap}'"),
+        format!("UPDATE OR REPLACE memories SET rowid={free_row} WHERE id='{wrap}'"),
+        format!(
+            "INSERT OR REPLACE INTO memories(rowid,id,memory_type,category,title,content) VALUES ({free_row},'{UNUSED_ID}','fact','style','Sign every commit','Sign every commit')"
+        ),
+    ] {
+        let conn = Connection::open(&layout.db).unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
+            .unwrap();
+        assert_eq!(conn.execute(&sql, []).unwrap(), 1, "{sql}");
+        conn.execute_batch("ROLLBACK").unwrap();
+    }
+    assert_eq!(whole_store(&layout.db), before);
+}
+
+// user-memory's own writes never put a row over a memory's id or rowid:
+// recording inserts a new id, and every change updates a memory in place
+// (#164). Each kind passes the refusals: an update, a confirmation, a
+// supersede, a merge, an import applied twice from one file, whose
+// memories exist the second time and are updated in place, beside one it
+// adds, and a forget.
+#[test]
+fn user_memorys_own_writes_pass_the_refusals_of_a_replaced_row() {
+    let layout = Layout::new();
+    let (tabs, wrap, pattern) = (&layout.tabs, &layout.wrap, &layout.pattern);
+    layout.ok(&["update", tabs, "--content", "Indent with tabs, width 4"]);
+    assert_eq!(layout.column(pattern, "status"), "stale");
+    let rule = layout.record(&["--content", "Sign every commit", "--origin", "chat/3"]);
+    layout.ok(&[
+        "record",
+        "--type",
+        "preference",
+        "--category",
+        "style",
+        "--content",
+        "Sign every commit",
+        "--confirms",
+        &rule,
+        "--origin",
+        "chat/4",
+    ]);
+    let spaces = layout.record(&["--content", "Indent with spaces", "--supersedes", tabs]);
+    assert_eq!(layout.column(tabs, "status"), "superseded");
+    let signing = layout.record(&[
+        "--content",
+        "Sign each commit with a key",
+        "--origin",
+        "chat/5",
+    ]);
+    let merged = layout.record(&[
+        "--content",
+        "Sign every commit with a key",
+        "--supersedes",
+        &rule,
+        "--supersedes",
+        &signing,
+        "--merge",
+    ]);
+    assert_eq!(layout.column(&rule, "superseded_by"), merged);
+
+    let file = layout.dir.path().join("export.json");
+    layout.ok(&["export", file.to_str().unwrap()]);
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let memories = document["memories"].as_array_mut().unwrap();
+    let mut added = memories
+        .iter()
+        .find(|m| m["id"] == wrap.as_str())
+        .unwrap()
+        .clone();
+    for m in memories.iter_mut().filter(|m| m["id"] == wrap.as_str()) {
+        m["content"] = "Wrap at 80".into();
+    }
+    added["id"] = UNUSED_ID.into();
+    added["content"] = "Keep lines short".into();
+    added["title"] = "Keep lines short".into();
+    memories.push(added);
+    fs::write(&file, document.to_string()).unwrap();
+    for _ in 0..2 {
+        layout.ok(&[
+            "import",
+            file.to_str().unwrap(),
+            "--apply",
+            "--on-conflict",
+            "use-file",
+        ]);
+        assert_eq!(layout.column(wrap, "content"), "Wrap at 80");
+        assert_eq!(layout.column(UNUSED_ID, "content"), "Keep lines short");
+    }
+    // The second import changed a memory the first left as the file says.
+    layout.ok(&["update", wrap, "--content", "Wrap at 120"]);
+    layout.ok(&[
+        "import",
+        file.to_str().unwrap(),
+        "--apply",
+        "--on-conflict",
+        "use-file",
+    ]);
+    assert_eq!(layout.column(wrap, "content"), "Wrap at 80");
+    layout.ok(&["forget", &spaces]);
 }

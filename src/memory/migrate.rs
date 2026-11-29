@@ -116,7 +116,39 @@ const STEPS: &[Step] = &[
         check: always,
         apply: to_v15,
     },
+    Step {
+        check: always,
+        apply: to_v16,
+    },
 ];
+
+/// Version 16 refuses replacing a memory's row (#164): `memory_not_replaced`
+/// refuses an insert of an id or rowid a memory has, and
+/// `memory_key_not_taken` an update that gives a memory another's id or
+/// rowid, since the row a `REPLACE` conflict deletes skips every delete
+/// trigger. Before an insert that gives no rowid, `NEW.rowid` is undefined
+/// by SQLite's docs, -1 in every version tested; any value that isn't a
+/// live memory's rowid passes, and every insert in the tests would fail if
+/// that changed. Only triggers are added,
+/// so no row is written and a store whose rows were replaced before keeps
+/// them as they are. No later step may copy memories into a table that has
+/// these triggers: a step that rebuilds `memories` creates them after the
+/// copy, as the rebuild's other triggers are. The SQL is written out as it
+/// was at version 16.
+fn to_v16(conn: &Connection, _: Option<&Titles>) -> Result<()> {
+    conn.execute_batch(
+        "CREATE TRIGGER memory_not_replaced BEFORE INSERT ON memories
+WHEN EXISTS (SELECT 1 FROM memories WHERE id=NEW.id OR rowid=NEW.rowid) BEGIN
+    SELECT RAISE(ABORT, 'memories: a memory already has this id or rowid; change an existing memory with UPDATE of its columns, never by inserting over its id or rowid');
+END;
+CREATE TRIGGER memory_key_not_taken BEFORE UPDATE OF id,rowid ON memories
+WHEN (NEW.id IS NOT OLD.id AND EXISTS (SELECT 1 FROM memories WHERE id=NEW.id))
+    OR (NEW.rowid IS NOT OLD.rowid AND EXISTS (SELECT 1 FROM memories WHERE rowid=NEW.rowid)) BEGIN
+    SELECT RAISE(ABORT, 'memories: this id or rowid belongs to another memory; change each memory with UPDATE of its columns, keeping its own id and rowid');
+END;",
+    )?;
+    Ok(())
+}
 
 /// Version 14 orders the writes of use (#240): `memory_use` gains `seq`,
 /// `use_clock` hands it out, and `hold_reset` with its trigger
