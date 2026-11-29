@@ -455,6 +455,26 @@ docker compose -f ~/.local/share/user-memory/docker/compose.yaml cp memory:/data
 (umask 077; docker compose -f ~/.local/share/user-memory/docker/compose.yaml exec -T memory user-memory export - > "$dev/memories.json")
 ```
 
+A copy of a store an older user-memory wrote, such as the backup of a
+server that runs an older release, is at an older schema version, and a
+checkout build refuses it. In a subshell set up as above, migrate the
+copy, then reindex it: `migrate` brings it to this build's schema and
+rebuilds its keyword index if another release made it, and `reindex`
+also indexes what another program left queued, which the
+[delivery benchmark](#delivery-benchmark) refuses and `migrate`
+leaves as it is:
+
+```bash
+./target/debug/user-memory migrate
+```
+
+```bash
+./target/debug/user-memory reindex
+```
+
+`migrate` writes its backup beside the copy, inside `$dev`, so the clean-up
+below removes it too.
+
 An export imports into the throwaway store with
 `./target/debug/user-memory import "$dev/memories.json" --apply`, run in a
 subshell set up as above. It leaves out conversation links and vectors, so a
