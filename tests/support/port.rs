@@ -80,6 +80,44 @@ pub fn closed_port() -> u16 {
     }
 }
 
+/// Messages a bind refused for a port in use ends with: Unix's `EADDRINUSE`
+/// and Windows' `WSAEADDRINUSE`.
+const IN_USE: [&str; 2] = ["Address already in use", "(os error 10048)"];
+
+/// For a server that could not listen on `listen` and said `said`: when it
+/// was refused for a port in use, a line naming what listens on that port
+/// now, so the failure says what took it; else nothing.
+pub fn holder_if_in_use(listen: &str, said: &str) -> String {
+    let Some((_, port)) = listen.rsplit_once(':') else {
+        return String::new();
+    };
+    if !IN_USE.iter().any(|in_use| said.contains(in_use)) {
+        return String::new();
+    }
+    let found = if cfg!(windows) {
+        std::process::Command::new("netstat")
+            .args(["-ano", "-p", "TCP"])
+            .output()
+            .map(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .filter(|line| line.contains(&format!(":{port} ")))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            })
+    } else {
+        std::process::Command::new("lsof")
+            .args(["-nP", &format!("-iTCP:{port}")])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    match found {
+        Ok(found) if !found.trim().is_empty() => format!("\nWhat holds port {port} now:\n{found}"),
+        Ok(_) => format!("\nNothing holds port {port} now: what took it has let it go."),
+        Err(err) => format!("\nWhat holds port {port} could not be read: {err}"),
+    }
+}
+
 /// The ports the system hands out by itself: macOS
 /// `net.inet.ip.portrange.first`..`last`, Linux
 /// `net.ipv4.ip_local_port_range`, Windows `netsh int ipv4 show dynamicport
