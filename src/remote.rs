@@ -512,13 +512,15 @@ pub async fn host(options: HostOptions) -> Result<()> {
     if !db.is_absolute() {
         bail!("Server database must use an absolute path");
     }
-    let backups = crate::memory::backups::watch(&db);
-    let held = crate::memory::hold(&db);
     let token_file = options
         .token_file
         .context("the following required argument was not provided: --token-file")?;
     let token = host_token(&token_file)?;
-    crate::connect(&db)?;
+    // The connection that makes a new store is the one the host keeps
+    // (`memory::hold`), so a host keeps a store it made open as it does one
+    // it found; the backup checks start once the store is there.
+    let held = crate::connect(&db)?;
+    let backups = crate::memory::backups::watch(&db);
     if let Some(folder) = db.parent() {
         crate::server::tokens::sweep(folder);
     }
@@ -1564,6 +1566,31 @@ fn refusal(value: &serde_json::Value, server: Option<&str>, endpoint: &str) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store another connection keeps readers out of for a moment, as a
+    /// commit does on a store not yet on the write-ahead log, answers `/` as
+    /// healthy: the check waits for the lock rather than answering 503. A
+    /// running host keeps its own store open on the log, where no other
+    /// connection can take such a lock, so the case is checked here.
+    #[tokio::test]
+    async fn the_health_check_waits_for_a_lock_that_keeps_readers_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let db = folder.path().join("memories.sqlite3");
+        drop(crate::connect(&db).unwrap());
+        let holder = rusqlite::Connection::open(&db).unwrap();
+        // Exclusive locking mode keeps readers out from the first read until
+        // the connection closes, which the thread does after a moment.
+        holder
+            .execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;")
+            .unwrap();
+        let released = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(holder);
+        });
+        let answer = Health::new(db).answer().await;
+        released.join().unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+    }
 
     /// A write's message says it may have completed and to search first; a
     /// read's says only that no answer came.
