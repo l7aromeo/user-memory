@@ -3,8 +3,9 @@
 //! current schema without losing data.
 //!
 //! Bumping the schema: add `vN.sql` (this test writes it for you when it is
-//! missing) and `vN.seed.sql` with rows of every kind for that version, and
-//! never edit the snapshot of an earlier version.
+//! missing) and `vN.seed.sql` with rows of every kind for that version, list
+//! the previous version in `earlier_snapshots!`, and never edit the snapshot
+//! of an earlier version.
 
 #![allow(
     clippy::unwrap_used,
@@ -415,48 +416,95 @@ fn the_current_schema_matches_its_committed_snapshot() {
     );
 }
 
+/// One module per schema snapshot below the current version, holding the
+/// tests that start from that snapshot. Each version is its own case, so
+/// nextest runs them in parallel and a new version adds a case rather than
+/// lengthening one test toward the time limit.
+/// `every_earlier_snapshot_has_its_cases` checks that the list is complete.
+macro_rules! earlier_snapshots {
+    ($($version:ident),* $(,)?) => {
+        const EARLIER_SNAPSHOTS: &[&str] = &[$(stringify!($version)),*];
+        $(
+            mod $version {
+                fn from() -> i64 {
+                    super::snapshot_number(stringify!($version))
+                }
+
+                #[test]
+                fn a_damaged_store_migrates_only_after_repair_and_keeps_every_memory() {
+                    super::a_damaged_store_migrates_only_after_repair(from());
+                }
+            }
+        )*
+    };
+}
+
+earlier_snapshots!(
+    v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17,
+);
+
+/// The version a case module of `earlier_snapshots!` is named after.
+fn snapshot_number(module: &str) -> i64 {
+    module.strip_prefix('v').unwrap().parse().unwrap()
+}
+
+// A schema bump makes the previous version an earlier snapshot; until it is
+// listed, nothing tests migrating from it.
+#[test]
+fn every_earlier_snapshot_has_its_cases() {
+    let current = current_version();
+    let earlier: Vec<i64> = snapshot_versions()
+        .into_iter()
+        .filter(|&n| n < current)
+        .collect();
+    let listed: Vec<i64> = EARLIER_SNAPSHOTS
+        .iter()
+        .map(|module| snapshot_number(module))
+        .collect();
+    assert_eq!(
+        listed, earlier,
+        "list every snapshot below version {current} in earlier_snapshots! in tests/schema.rs"
+    );
+}
+
 // A damaged store is refused until it is repaired: migrating copies its
 // rows, and copying them through a damaged index could lose some.
-#[test]
-fn a_damaged_store_migrates_only_after_repair_and_keeps_every_memory() {
-    let (_fresh_dir, fresh_db) = fresh();
-    let current = version(&fresh_db);
-    for from in snapshot_versions().into_iter().filter(|n| *n < current) {
-        for (name, damage) in damage::ALL {
-            let dir = tempdir().unwrap();
-            let db = store_from_snapshot(dir.path(), from);
-            let memories = damage::rows(&db);
-            damage(&db);
-            let damaged = fs::read(&db).unwrap();
-            let refused = migrate(dir.path(), &db, from);
-            assert!(!refused.status.success(), "v{from} {name}");
-            assert!(
-                stderr(&refused).contains("run `user-memory repair` first"),
-                "v{from} {name}: {}",
-                stderr(&refused)
-            );
-            assert_eq!(fs::read(&db).unwrap(), damaged, "v{from} {name}");
-            assert!(backups(dir.path()).is_empty(), "v{from} {name}");
-            let repaired = user_memory(dir.path(), &db, &["repair", "--db", db.to_str().unwrap()]);
-            assert!(
-                repaired.status.success(),
-                "v{from} {name}: {}",
-                stderr(&repaired)
-            );
-            let migrated = migrate(dir.path(), &db, from);
-            assert!(
-                migrated.status.success(),
-                "v{from} {name}: {}",
-                stderr(&migrated)
-            );
-            assert_eq!(version(&db), current, "v{from} {name}");
-            assert_eq!(damage::rows(&db), memories, "v{from} {name}: memories lost");
-            assert_eq!(
-                damage::check(&db, "integrity_check"),
-                ["ok"],
-                "v{from} {name}"
-            );
-        }
+fn a_damaged_store_migrates_only_after_repair(from: i64) {
+    let current = current_version();
+    for (name, damage) in damage::ALL {
+        let dir = tempdir().unwrap();
+        let db = store_from_snapshot(dir.path(), from);
+        let memories = damage::rows(&db);
+        damage(&db);
+        let damaged = fs::read(&db).unwrap();
+        let refused = migrate(dir.path(), &db, from);
+        assert!(!refused.status.success(), "v{from} {name}");
+        assert!(
+            stderr(&refused).contains("run `user-memory repair` first"),
+            "v{from} {name}: {}",
+            stderr(&refused)
+        );
+        assert_eq!(fs::read(&db).unwrap(), damaged, "v{from} {name}");
+        assert!(backups(dir.path()).is_empty(), "v{from} {name}");
+        let repaired = user_memory(dir.path(), &db, &["repair", "--db", db.to_str().unwrap()]);
+        assert!(
+            repaired.status.success(),
+            "v{from} {name}: {}",
+            stderr(&repaired)
+        );
+        let migrated = migrate(dir.path(), &db, from);
+        assert!(
+            migrated.status.success(),
+            "v{from} {name}: {}",
+            stderr(&migrated)
+        );
+        assert_eq!(version(&db), current, "v{from} {name}");
+        assert_eq!(damage::rows(&db), memories, "v{from} {name}: memories lost");
+        assert_eq!(
+            damage::check(&db, "integrity_check"),
+            ["ok"],
+            "v{from} {name}"
+        );
     }
 }
 
