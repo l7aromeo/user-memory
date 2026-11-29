@@ -1857,6 +1857,33 @@ mod tests {
         );
     }
 
+    /// A script run by its path is no program's name, in any spelling of
+    /// its path: the program rule of #302 never touches it, and a memory
+    /// that writes the path names it as the command does.
+    #[test]
+    fn a_script_run_by_its_path_is_no_program_name() {
+        let memory = passages::anchors("`./scripts/release.sh` fails without a tag.");
+        for command in [
+            "./scripts/release.sh --tag",
+            "bash scripts/release.sh --tag",
+            ".\\scripts\\release.sh --tag",
+            "scripts\\release.sh --tag",
+        ] {
+            let terms = of(Kind::Command, command);
+            // `bash` is a program; the script it runs is not.
+            assert!(
+                !terms.programs.iter().any(|p| p.contains("release")),
+                "{command}: {terms:?}"
+            );
+            if !command.contains('\\') {
+                assert!(
+                    memory.iter().any(|a| terms.anchors.contains(a)),
+                    "{command}: {terms:?} against {memory:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_command_adds_each_program_with_its_subcommand_and_its_paths() {
         let terms = of(
