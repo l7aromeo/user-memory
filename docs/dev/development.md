@@ -498,6 +498,19 @@ The docs, the skill and help texts use only these titles; the content is
 the title unless the passage needs more. Tests may use other titles too,
 as long as they are plainly generic and describe nobody in particular.
 
+The same rule holds for the labelled pairs the similarity cutoffs are
+calibrated on (`src/memory/calibration/`) and for the seed memories of the
+evaluation scenarios (`evals/scenarios.json`). A rule stays generic, as the
+titles above are. A named project, team, place, organisation or person is
+an invented one: the Quokka app, the Wombat service, the Bramble team,
+Lantern Bay, or acme's repositories. Public tools and languages keep their
+real names (Rust, Fish, Podman): the embedding model knows what kind of
+thing each one is, and invented ones hide that, which lowers the scores of
+pairs about two tools of one kind and moves the cutoffs away from what real
+stores score. Changing a calibration text changes what the cutoffs are
+measured on, so measure them again in the same change (`calibration_report`
+in `src/memory/similar.rs`).
+
 Two other families stay where they are:
 
 - `1a2b3c4d-1111-4aaa-8aaa-000000000001` and on: the schema snapshots'
