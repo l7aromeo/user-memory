@@ -609,7 +609,7 @@ The user-memory skill handles rare tasks. Ask in plain words:
 | "back up my memories" | An export of every memory, or the part you name, to one JSON file. With a server, the agent's export lands on the server; for a copy on your own machine, run `user-memory export FILE` there. The store also backs itself up every day ([automatic backups](backup.md#automatic-backups)). |
 | "restore my memories from this backup" | A preview of what would change, then the import once you approve. |
 | "restore yesterday's backup" | The steps to restore an automatic backup, for you to run with your agents closed. |
-| "forget what we discussed in that chat" | Removes every memory that one conversation recorded. Memories that other conversations also stated are kept. |
+| "forget what we discussed in that chat" | Removes every memory that one conversation recorded. Memories that other conversations also stated are kept. A conversation without the session hooks has no origin, so its memories are forgotten one at a time. |
 | "upgrade my memory store" | The steps to upgrade after setup or doctor refused the store. |
 
 Agents update, forget, merge or import memories only when you ask.
