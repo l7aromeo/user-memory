@@ -2000,39 +2000,78 @@ class Discoverable(unittest.TestCase):
 
 class SeededUse(unittest.TestCase):
     """A scenario's `used` entries become earlier sessions' `memory_use`
-    rows on a store that has the table, and nothing on one from before it."""
-    NOTE = "e0000001-0000-4000-8000-000000000001"
+    rows on a store that has the table, and nothing on one from before it.
+    Each store is a schema snapshot the Rust tests keep (tests/schema.rs)
+    with its seed, so a column the store adds reaches these checks."""
+    SNAPSHOTS = HERE.parent / "tests" / "fixtures" / "schema"
+    # A memory every snapshot's seed holds.
+    NOTE = "1a2b3c4d-1111-4aaa-8aaa-000000000001"
+    PROJECT = "github.com/acme/compiler"
+    # The last version without `memory_use`, and the last without its `seq`.
+    BEFORE_TABLE, BEFORE_SEQ = 11, 13
 
-    def sandbox(self, table):
+    def latest(self):
+        """The newest snapshot, which tests/schema.rs keeps equal to the
+        schema a store the binary makes has now."""
+        return max(int(m.group(1)) for p in self.SNAPSHOTS.iterdir()
+                   if (m := re.fullmatch(r"v(\d+)\.sql", p.name)))
+
+    def sandbox(self, version):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder)
         db = folder / "memory.sqlite3"
         conn = sqlite3.connect(db)
-        if table:
-            conn.execute("CREATE TABLE memory_use (memory TEXT, project TEXT, origin TEXT, at TEXT, "
-                         "read INTEGER, recorded INTEGER, shown INTEGER, held INTEGER, "
-                         "overridden INTEGER, passage INTEGER)")
-        conn.commit()
+        conn.executescript((self.SNAPSHOTS / f"v{version}.sql").read_text())
+        conn.executescript((self.SNAPSHOTS / f"v{version}.seed.sql").read_text())
         conn.close()
         return types.SimpleNamespace(db=db, ids={"note": self.NOTE})
 
-    def test_each_earlier_session_reads_the_seed_for_its_project(self):
-        sandbox = self.sandbox(True)
-        run.seed_use(sandbox, {"memory": "note", "project": "github.com/acme/compiler", "sessions": 3})
+    def earlier(self, sandbox, columns):
         conn = sqlite3.connect(sandbox.db)
-        rows = conn.execute("SELECT memory, project, origin, read, recorded, shown FROM memory_use "
+        rows = conn.execute(f"SELECT {columns} FROM memory_use WHERE origin LIKE 'claude:session/earlier-%' "
                             "ORDER BY origin").fetchall()
         conn.close()
-        self.assertEqual(rows, [(self.NOTE, "github.com/acme/compiler", f"claude:session/earlier-{n}", 1, 0, 0)
-                                for n in (1, 2, 3)])
+        return rows
+
+    def test_each_earlier_session_reads_the_seed_for_its_project(self):
+        sandbox = self.sandbox(self.latest())
+        run.seed_use(sandbox, {"memory": "note", "project": self.PROJECT, "sessions": 3})
+        self.assertEqual(self.earlier(sandbox, "memory, project, origin, read, recorded, shown"),
+                         [(self.NOTE, self.PROJECT, f"claude:session/earlier-{n}", 1, 0, 0) for n in (1, 2, 3)])
+
+    def test_each_earlier_session_takes_the_next_seq_of_the_use_clock(self):
+        sandbox = self.sandbox(self.latest())
+        conn = sqlite3.connect(sandbox.db)
+        (clock,) = conn.execute("SELECT seq FROM use_clock WHERE id=1").fetchone()
+        conn.close()
+        run.seed_use(sandbox, {"memory": "note", "project": self.PROJECT, "sessions": 2})
+        run.seed_use(sandbox, {"memory": "note", "project": "github.com/acme/linter", "sessions": 1})
+        conn = sqlite3.connect(sandbox.db)
+        seqs = conn.execute("SELECT project, origin, seq FROM memory_use "
+                            "WHERE origin LIKE 'claude:session/earlier-%' ORDER BY seq").fetchall()
+        (after,) = conn.execute("SELECT seq FROM use_clock WHERE id=1").fetchone()
+        conn.close()
+        self.assertEqual(seqs, [(self.PROJECT, "claude:session/earlier-1", clock + 1),
+                                (self.PROJECT, "claude:session/earlier-2", clock + 2),
+                                ("github.com/acme/linter", "claude:session/earlier-1", clock + 3)])
+        self.assertEqual(after, clock + 3)
+
+    def test_a_store_from_before_seq_gets_its_rows_without_one(self):
+        sandbox = self.sandbox(self.BEFORE_SEQ)
+        run.seed_use(sandbox, {"memory": "note", "project": self.PROJECT, "sessions": 2})
+        self.assertEqual(self.earlier(sandbox, "memory, origin, read"),
+                         [(self.NOTE, f"claude:session/earlier-{n}", 1) for n in (1, 2)])
 
     def test_a_store_from_before_the_table_gets_nothing(self):
-        sandbox = self.sandbox(False)
-        run.seed_use(sandbox, {"memory": "note", "project": "github.com/acme/compiler", "sessions": 3})
+        sandbox = self.sandbox(self.BEFORE_TABLE)
         conn = sqlite3.connect(sandbox.db)
-        tables = conn.execute("SELECT name FROM sqlite_master").fetchall()
+        before = conn.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall()
         conn.close()
-        self.assertEqual(tables, [])
+        run.seed_use(sandbox, {"memory": "note", "project": self.PROJECT, "sessions": 3})
+        conn = sqlite3.connect(sandbox.db)
+        after = conn.execute("SELECT name FROM sqlite_master ORDER BY name").fetchall()
+        conn.close()
+        self.assertEqual(after, before)
 
 
 class Unlisted(unittest.TestCase):
