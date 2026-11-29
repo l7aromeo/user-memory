@@ -48,10 +48,17 @@ const TITLE_CONNECTIONS: usize = 32;
 /// ids alone, as it would with no connector answering.
 const ACCEPT_ERROR_WAIT: Duration = Duration::from_millis(100);
 
-/// Makes a debug build's connector wait this many milliseconds before it
-/// answers a title lookup, so tests see an answer come too late.
+/// Makes a debug build's connector hold its answer to a title lookup while
+/// the file this names exists, so a test can check that a hook names its
+/// ids alone rather than wait for an answer that comes late. It exists only
+/// to order a test's steps; no build a user runs reads it.
 #[cfg(debug_assertions)]
-const DELAY: &str = "USER_MEMORY_TEST_TITLES_DELAY_MS";
+const HOLD: &str = "USER_MEMORY_TEST_TITLES_HOLD";
+
+/// How often a held answer looks whether its hold file is gone: often
+/// enough that a test which removes it waits no time it would notice.
+#[cfg(debug_assertions)]
+const HOLD_POLL: Duration = Duration::from_millis(10);
 
 /// One scope's titles, at the server's position `position`.
 #[derive(Default)]
@@ -247,8 +254,10 @@ async fn answer(stream: TcpStream, key: &channel::Key, scopes: &Scopes) {
         return;
     };
     #[cfg(debug_assertions)]
-    if let Some(delay) = std::env::var(DELAY).ok().and_then(|ms| ms.parse().ok()) {
-        tokio::time::sleep(Duration::from_millis(delay)).await;
+    if let Some(hold) = std::env::var_os(HOLD) {
+        while std::path::Path::new(&hold).exists() {
+            tokio::time::sleep(HOLD_POLL).await;
+        }
     }
     let scope = delivery_files::scope(&request.scope);
     let answer = scopes
