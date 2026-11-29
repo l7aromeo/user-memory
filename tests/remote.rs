@@ -5985,9 +5985,9 @@ const WORKING_SET_LIMIT: std::time::Duration = std::time::Duration::from_secs(5)
 // A lookup that ends past its hook's deadline, as when the OS ends a read's
 // wait a timer tick late, still leaves the id-only lines, as before titles,
 // rather than nothing: the tool push's and the working set's. The test
-// stands in for the answering connector, holding its lock and naming a
-// port that accepts and never answers, and makes each lookup end 100 ms
-// past its deadline on any OS.
+// stands in for the answering connector, holding its lock, keeping its
+// marker recent and naming a port that accepts and never answers, and
+// makes each lookup end 100 ms past its deadline on any OS.
 #[test]
 fn a_lookup_that_runs_to_the_deadline_still_leaves_the_id_only_line() {
     let poll = std::time::Duration::from_millis(300);
@@ -6040,6 +6040,29 @@ fn a_lookup_that_runs_to_the_deadline_still_leaves_the_id_only_line() {
             .map(|_| silent.accept().map(|(stream, _)| stream))
             .collect::<Vec<_>>()
     });
+    // The connector is gone, so the test keeps the marker recent as its
+    // polls would: past the served age, a hook skips the lookup this test
+    // is about and returns at once (#312).
+    let marker = machine.marker();
+    let poll_now = || {
+        fs::File::options()
+            .write(true)
+            .open(&marker)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+        let age = fs::metadata(&marker)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default();
+        assert!(
+            age < poll,
+            "the marker is {age:?} old, past a poll: the hook would not ask for titles"
+        );
+    };
+    poll_now();
     let started = std::time::Instant::now();
     assert_eq!(
         machine.ran("s", "quokka-deploy --now"),
@@ -6053,6 +6076,7 @@ fn a_lookup_that_runs_to_the_deadline_still_leaves_the_id_only_line() {
     machine
         .env
         .push((time::HOOK_LIMITS.0, time::HOOK_LIMITS.1.to_owned()));
+    poll_now();
     let started = std::time::Instant::now();
     let restored = machine.hook_with("working-set", "s", json!({"source": "compact"}));
     assert!(
