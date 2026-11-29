@@ -16,6 +16,8 @@ use time::HOOK_ROOM;
 
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
+    fs,
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -1932,4 +1934,120 @@ fn a_memory_whose_date_passed_mid_session_is_never_pushed() {
         assert_eq!(sub, "");
         true
     });
+}
+
+// A path target is matched in its memory's project's tree, as the memory's
+// scope is at each refresh (#326): moved into the session's project, then
+// to the global scope, it reaches the next step on the path through the
+// overlay, the base left as it was, and never under the project it had.
+#[test]
+fn a_path_target_follows_its_memorys_project_through_the_overlay() {
+    let home = Home::new();
+    // Two checkouts side by side, each its own project.
+    let checkout = |name: &str| -> PathBuf {
+        let folder = home.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        let remote = format!("https://github.com/you/{name}.git");
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", remote.as_str()],
+        ] {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(&folder)
+                .sandboxed(home.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        }
+        folder
+    };
+    let (app, tools) = (checkout("app"), checkout("tools"));
+    let render = home.record(
+        "Render edits need the slow check",
+        "Edits here need the slow render check job.",
+        &[
+            "--scope",
+            "project",
+            "--project",
+            "github.com/you/tools",
+            "--applies-to-path",
+            "src/render/",
+        ],
+    );
+    // A session start scopes the session by the folder it runs in.
+    let start = |session: &str, folder: &Path| {
+        let mut child = home
+            .command(&["session-start", "--client", "claude"])
+            .current_dir(folder)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let payload = json!({"session_id": session, "cwd": folder, "hook_event_name": "SessionStart", "source": "startup"});
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(payload.to_string().as_bytes())
+            .unwrap();
+        let out = time::finish(child, "session-start");
+        assert!(out.status.success(), "{out:?}");
+    };
+    let calls = std::cell::Cell::new(0);
+    let pushed = |session: &str, folder: &Path| -> bool {
+        calls.set(calls.get() + 1);
+        home.hook(
+            "post-tool-use",
+            &json!({"session_id": session, "cwd": folder, "hook_event_name": "PostToolUse",
+                    "tool_name": "Read", "tool_use_id": format!("t-{}", calls.get()),
+                    "tool_input": {"file_path": folder.join("src/render/tiles.rs")},
+                    "tool_response": {}}),
+        )
+        .contains(short(&render))
+    };
+    let update = |args: &[&str]| {
+        let mut all = vec!["update", render.as_str()];
+        all.extend(args);
+        let out = home.command(&all).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out["updated"], true, "{out}");
+    };
+    // Every base file's bytes, by path.
+    let bases = || -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![home.path().to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "index") {
+                    found.insert(path.clone(), fs::read(&path).unwrap());
+                }
+            }
+        }
+        found
+    };
+
+    start("app", &app);
+    assert!(!pushed("app", &app), "another project's memory");
+    let before = bases();
+    assert!(!before.is_empty());
+    update(&["--scope", "project", "--project", "github.com/you/app"]);
+    assert!(pushed("app", &app), "moved into the session's project");
+    assert_eq!(bases(), before, "through the overlay");
+
+    start("tools", &tools);
+    assert!(!pushed("tools", &tools), "now the app's memory");
+    let before = bases();
+    update(&["--scope", "global", "--project", ""]);
+    assert!(
+        pushed("tools", &tools),
+        "global, so in every project's tree"
+    );
+    assert_eq!(bases(), before, "through the overlay");
 }

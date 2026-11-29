@@ -21,7 +21,7 @@ use crate::memory::index::{
     stems::{Field, Stems, token},
     weights::{ANCHOR_WEIGHT, rarity, weight},
 };
-use crate::memory::target::{self, Pattern, StepUse};
+use crate::memory::target::{self, Base, Keyed, Pattern, StepPath, StepUse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
@@ -316,11 +316,19 @@ pub(crate) struct Terms {
     /// names this use of the program, never scored (#325). Kept, as
     /// `parts`, for the action that fires.
     pub(crate) flagged_spans: BTreeSet<String>,
-    /// Each use of a program the line makes, one per command, and each
-    /// path a step on it touches: what a memory's targets are matched
-    /// against (#326). Kept, as `parts`, for the action that fires.
+    /// Each use of a program the line makes, one per command: what a
+    /// memory's command targets are matched against (#326). Kept, as
+    /// `parts`, for the action that fires.
     pub(crate) uses: Vec<StepUse>,
-    pub(crate) places: Vec<String>,
+    /// Each path a step on it touches, as written, with the segment of the
+    /// line that names it ([`command_words`]; 0 for a file tool's): what
+    /// the hook places in `step_paths`. A shell's `-c` script runs where its
+    /// segment does, so its paths are that segment's.
+    pub(crate) places: Vec<(usize, String)>,
+    /// `places` as a memory's path targets are matched against them (#326):
+    /// as written, in a repository whose project is not known, until the
+    /// hook places them.
+    pub(crate) step_paths: Vec<StepPath>,
 }
 
 impl Terms {
@@ -353,8 +361,11 @@ impl Terms {
 fn segments(line: &str) -> Vec<Segment> {
     lex(line)
         .into_iter()
-        .map(|lexed| {
-            let mut segment = Segment::default();
+        .map(|(depth, lexed)| {
+            let mut segment = Segment {
+                depth,
+                ..Segment::default()
+            };
             for word in lexed {
                 if word.redirected {
                     segment.files.push(word.text);
@@ -367,29 +378,52 @@ fn segments(line: &str) -> Vec<Segment> {
         .collect()
 }
 
-/// The words of each command of `line`, as [`segments`] reads them, for
-/// reading a memory's command target ([`super::target`]), which refuses a
-/// redirection before it gets here.
-pub(in crate::memory) fn command_words(line: &str) -> Vec<Vec<String>> {
+/// The words of each command of `line`, in the order [`segments`] reads
+/// them, each with how many subshells deep it runs: for reading a memory's
+/// command target ([`super::target`]), which refuses a redirection before
+/// it gets here, and for telling which folder each command of a step runs
+/// in. A command's place in this list is the segment its [`Terms::places`]
+/// name.
+pub(crate) fn command_words(line: &str) -> Vec<CommandWords> {
     segments(line)
         .into_iter()
-        .map(|segment| segment.words)
+        .map(|segment| CommandWords {
+            depth: segment.depth,
+            words: segment.words,
+        })
         .collect()
 }
 
-/// One command of a line, as [`segments`] gives it: its words, and each
-/// file a redirection of it reads or writes.
+/// One command of a line, as [`command_words`] gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CommandWords {
+    /// How many subshells deep it runs: in parentheses, a command
+    /// substitution (`$(…)`, backticks), or a shell reading a
+    /// here-document as its script, each a level. A `cd` changes the folder
+    /// of the commands after it at its own depth and deeper, never of those
+    /// outside.
+    pub(crate) depth: usize,
+    pub(crate) words: Vec<String>,
+}
+
+/// One command of a line, as [`segments`] gives it: its words, each file a
+/// redirection of it reads or writes, and how many subshells deep it runs
+/// ([`CommandWords::depth`]).
 #[derive(Default)]
 struct Segment {
     words: Vec<String>,
     files: Vec<String>,
+    depth: usize,
 }
 
 /// Where each word of a command line is in it, split as [`segments`]
 /// splits the line: from the first character the word keeps to the end of
 /// its last, so a word's start is past any quote that opens it.
 pub(crate) fn word_spans(line: &str) -> impl Iterator<Item = Range<usize>> {
-    lex(line).into_iter().flatten().map(|word| word.span)
+    lex(line)
+        .into_iter()
+        .flat_map(|(_, words)| words)
+        .map(|word| word.span)
 }
 
 /// A word of a command line, as [`segments`] gives it, where it is, and
@@ -418,13 +452,13 @@ struct HereDocument {
     body: Range<usize>,
 }
 
-/// The words of a command line in their segments, for [`segments`] and
-/// [`word_spans`], with the commands of a here-document a shell runs
-/// after the segment it feeds.
-fn lex(line: &str) -> Vec<Vec<Word>> {
+/// The words of a command line in their segments, each with its subshell
+/// depth, for [`segments`] and [`word_spans`], with the commands of a
+/// here-document a shell runs after the segment it feeds, a level deeper.
+fn lex(line: &str) -> Vec<(usize, Vec<Word>)> {
     let (segments, documents) = lex_line(line);
     let mut lexed = Vec::with_capacity(segments.len());
-    for (at, words) in segments.into_iter().enumerate() {
+    for (at, (depth, words)) in segments.into_iter().enumerate() {
         // A command reads the last here-document it is given.
         let script = documents
             .iter()
@@ -432,30 +466,30 @@ fn lex(line: &str) -> Vec<Vec<Word>> {
             .find(|document| document.segment == at)
             .filter(|_| reads_script(&words))
             .map(|document| document.body.clone());
-        lexed.push(words);
+        lexed.push((depth, words));
         if let Some(body) = script {
-            for mut words in lex(&line[body.clone()]) {
+            for (inner, mut words) in lex(&line[body.clone()]) {
                 for word in &mut words {
                     word.span = word.span.start + body.start..word.span.end + body.start;
                 }
-                lexed.push(words);
+                lexed.push((depth + 1 + inner, words));
             }
         }
     }
-    lexed.retain(|words| !words.is_empty());
+    lexed.retain(|(_, words)| !words.is_empty());
     lexed
 }
 
-/// The words of a command line in their segments, empty ones kept so a
-/// [`HereDocument`] can name its segment, and the here-documents the line
-/// opens. A body starts at the end of the line that opens it and runs to
+/// The words of a command line in their segments, each with its subshell
+/// depth, empty ones kept so a [`HereDocument`] can name its segment, and
+/// the here-documents the line opens. A body starts at the end of the line that opens it and runs to
 /// the line that is its delimiter alone, or to the end of the command
 /// when none is, as a shell reads it. `<<` in quotes or in arithmetic
 /// (`$((1 << 2))`) opens none, nor does a here-string (`<<<`), whose word
 /// is read as any word. A redirection outside quotes and a `[[ … ]]`
 /// test marks the word after it as the file it names, and its
 /// number (`2>`) is no word.
-fn lex_line(line: &str) -> (Vec<Vec<Word>>, Vec<HereDocument>) {
+fn lex_line(line: &str) -> (Vec<(usize, Vec<Word>)>, Vec<HereDocument>) {
     let mut segments = Vec::new();
     let mut documents = Vec::new();
     // Here-documents opened since the last line end: each one's segment,
@@ -463,6 +497,9 @@ fn lex_line(line: &str) -> (Vec<Vec<Word>>, Vec<HereDocument>) {
     let mut opened: Vec<(usize, String, bool)> = Vec::new();
     // How many parentheses deep in arithmetic (`((…))`) the line is.
     let mut arithmetic = 0usize;
+    // How many subshells deep the line is, and whether in backticks.
+    let mut depth = 0usize;
+    let mut backtick = false;
     // Where the line goes on past the bodies just read.
     let mut resume = 0;
     let mut words: Vec<Word> = Vec::new();
@@ -529,10 +566,18 @@ fn lex_line(line: &str) -> (Vec<Vec<Word>>, Vec<HereDocument>) {
                 redirect = true;
             }
             (None, '(' | ')' | '`') => {
+                // Whether it opens a subshell or closes one; neither in
+                // arithmetic.
+                let mut opens = None;
                 if c == '(' && (arithmetic > 0 || next == Some('(')) {
                     arithmetic += 1;
-                } else if c == ')' {
-                    arithmetic = arithmetic.saturating_sub(1);
+                } else if c == ')' && arithmetic > 0 {
+                    arithmetic -= 1;
+                } else if c == '`' {
+                    backtick = !backtick;
+                    opens = Some(backtick);
+                } else {
+                    opens = Some(c == '(');
                 }
                 // `$(` opens a command substitution: the `$` is no word.
                 if word.text.ends_with('$') {
@@ -541,7 +586,12 @@ fn lex_line(line: &str) -> (Vec<Vec<Word>>, Vec<HereDocument>) {
                 }
                 end_word(&mut word, &mut words, &mut redirect);
                 redirect = false;
-                segments.push(std::mem::take(&mut words));
+                segments.push((depth, std::mem::take(&mut words)));
+                match opens {
+                    Some(true) => depth += 1,
+                    Some(false) => depth = depth.saturating_sub(1),
+                    None => {}
+                }
             }
             (None, '&' | '|') => {
                 // `&&`, `||`, a pipe, or a command sent to the background.
@@ -550,12 +600,12 @@ fn lex_line(line: &str) -> (Vec<Vec<Word>>, Vec<HereDocument>) {
                 }
                 end_word(&mut word, &mut words, &mut redirect);
                 redirect = false;
-                segments.push(std::mem::take(&mut words));
+                segments.push((depth, std::mem::take(&mut words)));
             }
             (None, ';' | '\n') => {
                 end_word(&mut word, &mut words, &mut redirect);
                 redirect = false;
-                segments.push(std::mem::take(&mut words));
+                segments.push((depth, std::mem::take(&mut words)));
                 if c == '\n' {
                     resume = at + c.len_utf8();
                     for (segment, delimiter, tabs) in opened.drain(..) {
@@ -570,7 +620,7 @@ fn lex_line(line: &str) -> (Vec<Vec<Word>>, Vec<HereDocument>) {
         }
     }
     end_word(&mut word, &mut words, &mut redirect);
-    segments.push(words);
+    segments.push((depth, words));
     (segments, documents)
 }
 
@@ -673,32 +723,43 @@ fn assignment(word: &str) -> bool {
 /// split as a line of its own. Each file a redirection reads or writes is
 /// a part of its own too, as the file tools' step on that file is.
 fn command_terms(line: &str, stems: &mut Stems, terms: &mut Terms) {
-    for Segment { words, files } in segments(line) {
+    line_terms(line, None, stems, terms);
+}
+
+/// [`command_terms`] of `line`, which is the `-c` script of the segment
+/// `within` when given: its places are named by that segment, else by
+/// their own.
+fn line_terms(line: &str, within: Option<usize>, stems: &mut Stems, terms: &mut Terms) {
+    for (at, Segment { words, files, .. }) in segments(line).into_iter().enumerate() {
+        let segment = within.unwrap_or(at);
         for file in &files {
             file_part(file, stems, terms);
         }
-        terms.places.extend(files.iter().cloned());
+        terms
+            .places
+            .extend(files.iter().map(|file| (segment, file.clone())));
         let Some(start) = program_start(&words) else {
             continue;
         };
         let (program, args) = (words[start].as_str(), &words[start + 1..]);
         terms.uses.extend(target::step_use(&words));
+        let name = program_name(program);
+        // A shell's script is a line of its own, whose paths are its.
+        if SHELLS.contains(&name.as_str())
+            && let Some(script) = shell_script(args)
+        {
+            line_terms(script, Some(segment), stems, terms);
+            continue;
+        }
         terms.places.extend(
             args.iter()
                 .filter(|arg| !arg.starts_with('-') && passages::path_like(arg))
-                .cloned(),
+                .map(|arg| (segment, arg.clone())),
         );
-        let name = program_name(program);
         if SHELL_TESTS.contains(&name.as_str()) {
             for file in tested_files(args) {
                 file_part(file, stems, terms);
             }
-            continue;
-        }
-        if SHELLS.contains(&name.as_str())
-            && let Some(script) = shell_script(args)
-        {
-            command_terms(script, stems, terms);
             continue;
         }
         if let Some(interpreter) = INTERPRETERS.iter().find(|i| i.name == name)
@@ -999,7 +1060,7 @@ pub(in crate::memory) fn terms(action: &Action, stems: &mut Stems) -> Terms {
         Kind::File => {
             for path in action.text.lines() {
                 file_terms(path, stems, &mut terms);
-                terms.places.push(path.trim().to_owned());
+                terms.places.push((0, path.trim().to_owned()));
             }
         }
         Kind::Prompt | Kind::Task | Kind::Plan | Kind::Message | Kind::Search => {
@@ -1007,6 +1068,11 @@ pub(in crate::memory) fn terms(action: &Action, stems: &mut Stems) -> Terms {
             terms.anchors.extend(passages::query_anchors(&action.text));
         }
     }
+    terms.step_paths = terms
+        .places
+        .iter()
+        .map(|(_, path)| StepPath::written(path, Base::Unresolved))
+        .collect();
     terms
 }
 
@@ -1839,7 +1905,7 @@ fn reached(source: &impl Lookup, window: &Window) -> Result<Reach, Error> {
         for (anchor, found) in source.prefixed(&key(true, &target::command_key(program)))? {
             let Some(Pattern::Use(used)) = anchor_text(&anchor)
                 .and_then(|text| target::from_anchor(&text))
-                .and_then(|target| target::pattern(&target))
+                .and_then(|keyed| target::pattern(&keyed.target))
             else {
                 continue;
             };
@@ -1851,23 +1917,26 @@ fn reached(source: &impl Lookup, window: &Window) -> Result<Reach, Error> {
         }
     }
     let firsts: BTreeSet<&str> = terms
-        .places
+        .step_paths
         .iter()
-        .filter_map(|path| {
-            path.split('/')
-                .find(|name| !name.is_empty() && *name != ".")
-        })
+        .filter_map(|path| path.names.first().map(String::as_str))
         .chain([""])
         .collect();
     for first in firsts {
         for (anchor, found) in source.prefixed(&key(true, &target::path_key(first)))? {
-            let Some(Pattern::Place(place)) = anchor_text(&anchor)
-                .and_then(|text| target::from_anchor(&text))
-                .and_then(|target| target::pattern(&target))
+            let Some(Keyed { target, project }) =
+                anchor_text(&anchor).and_then(|text| target::from_anchor(&text))
             else {
                 continue;
             };
-            if terms.places.iter().any(|path| target::under(&place, path)) {
+            let Some(Pattern::Place(place)) = target::pattern(&target) else {
+                continue;
+            };
+            if terms
+                .step_paths
+                .iter()
+                .any(|path| target::under(&place, project.as_deref(), path))
+            {
                 reach
                     .eligible
                     .extend(found.rows.iter().map(|(row, _)| row.memory));
@@ -2438,7 +2507,11 @@ mod tests {
                     None => target::Target::Command((*t).to_owned()),
                 })
                 .collect();
-            source.rows[0].anchors.extend(target::anchors(&targets));
+            source.rows[0].anchors.extend(
+                target::anchors(&targets)
+                    .iter()
+                    .map(|anchor| target::delivered(anchor, None).into_owned()),
+            );
         }
         sources
     }
@@ -2528,6 +2601,54 @@ mod tests {
             [pushed(TD)]
         );
         assert_eq!(verdicts(&index, Kind::File, "src/parser.rs"), []);
+    }
+
+    /// A path target is matched in its memory's project's tree: a
+    /// project memory's at a step in that project's checkout alone, a
+    /// global one's in any repository, and neither outside one (#326).
+    #[test]
+    fn a_path_target_is_matched_in_its_memorys_project() {
+        let memories: [(&str, &str, &str, &[&str]); 2] = [
+            (
+                TA,
+                "Render edits need the slow check",
+                "Edits here need the slow render check job.",
+                &["path:src/render/"],
+            ),
+            (
+                TB,
+                "Render edits are reviewed twice",
+                "Ask two reviewers for edits here.",
+                &["path:src/render/"],
+            ),
+        ];
+        let mut sources = targeted_sources(&memories);
+        // TA is a memory of the project `p`.
+        for anchor in &mut sources[0].rows[0].anchors {
+            *anchor = anchor.replace("\t*\t", "\tp\t");
+        }
+        let index = DeliveryIndex::read(DeliveryIndex::write(&sources).unwrap()).unwrap();
+        let pushed = |base: Base| -> Vec<String> {
+            let mut terms = terms_of(&action(Kind::File, "src/render/tiles.rs"));
+            for path in &mut terms.step_paths {
+                path.base = base.clone();
+            }
+            let mut window = Window::default();
+            window.push_terms(Kind::File, terms, false);
+            let mut ids: Vec<String> = ranked(&index, &window)
+                .unwrap()
+                .iter()
+                .filter(|m| m.push())
+                .map(|m| index.id(m.memory).unwrap().to_owned())
+                .collect();
+            ids.sort();
+            ids
+        };
+        let project = |key: &str| Base::Project(key.to_owned());
+        assert_eq!(pushed(project("p")), [TA, TB]);
+        assert_eq!(pushed(project("q")), [TB]);
+        assert_eq!(pushed(Base::Unresolved), [TB]);
+        assert!(pushed(Base::Outside).is_empty());
     }
 
     /// At a prompt, a task, a plan or a message, a memory with targets
@@ -2629,7 +2750,8 @@ mod tests {
             DeliveryIndex::read(DeliveryIndex::write(&targeted_sources(&memories)).unwrap())
                 .unwrap();
         let mark = target::targeted();
-        let keyed = format!("{}src/", target::path_key("src"));
+        let keyed =
+            target::delivered(&format!("{}src/", target::path_key("src")), None).into_owned();
         // Its words alone never push it, so only an anchor could.
         let words = "quiet note: nothing here is shared";
         for kind in [
@@ -3075,6 +3197,71 @@ mod tests {
             assert!(terms.anchors.is_superset(&part.anchors));
             assert!(terms.stems.is_superset(&part.stems));
         }
+    }
+
+    /// Each command of a line comes with how many subshells deep it runs,
+    /// and each path a step touches with the command that names it, in
+    /// [`command_words`]' order (#326).
+    #[test]
+    fn a_line_gives_each_command_its_depth_and_each_path_its_command() {
+        let depths = |line: &str| -> Vec<(usize, String)> {
+            command_words(line)
+                .into_iter()
+                .map(|command| (command.depth, command.words.join(" ")))
+                .collect()
+        };
+        let at = |pairs: &[(usize, &str)]| -> Vec<(usize, String)> {
+            pairs
+                .iter()
+                .map(|&(n, text)| (n, text.to_owned()))
+                .collect()
+        };
+        for (line, want) in [
+            (
+                "cd a && (cd b && make) && ls",
+                at(&[(0, "cd a"), (1, "cd b"), (1, "make"), (0, "ls")]),
+            ),
+            (
+                "echo $(cat VERSION) `git rev-parse HEAD`",
+                at(&[(0, "echo"), (1, "cat VERSION"), (1, "git rev-parse HEAD")]),
+            ),
+            // Arithmetic is no subshell.
+            (
+                "echo $((1 + 2)) && cd x",
+                at(&[(0, "echo"), (0, "1 + 2"), (0, "cd x")]),
+            ),
+            // A shell reading a here-document runs its commands a level
+            // deeper, right after the command it feeds.
+            (
+                "bash <<EOF\ncd sub\nmake\nEOF\nls",
+                at(&[(0, "bash"), (1, "cd sub"), (1, "make"), (0, "ls")]),
+            ),
+            ("(a)) b", at(&[(1, "a"), (0, "b")])),
+        ] {
+            assert_eq!(depths(line), want, "{line}");
+        }
+        let places = |kind: Kind, line: &str| of(kind, line).places;
+        let named = |pairs: &[(usize, &str)]| -> Vec<(usize, String)> {
+            pairs
+                .iter()
+                .map(|&(n, path)| (n, path.to_owned()))
+                .collect()
+        };
+        assert_eq!(
+            places(
+                Kind::Command,
+                "cat a.rs && (cd sub && cat lib/b.rs) && bash -c 'cat c.rs' > out.log"
+            ),
+            named(&[(0, "a.rs"), (2, "lib/b.rs"), (3, "out.log"), (3, "c.rs")])
+        );
+        assert_eq!(places(Kind::File, "src/a.rs"), named(&[(0, "src/a.rs")]));
+        assert_eq!(
+            of(Kind::File, "./src/a.rs").step_paths,
+            [StepPath {
+                base: Base::Unresolved,
+                names: vec!["src".to_owned(), "a.rs".to_owned()]
+            }]
+        );
     }
 
     /// A shell test names no program, and a file only where it checks one

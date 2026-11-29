@@ -10,6 +10,7 @@
 
 use super::index::passages::{WINDOWS_RESERVED, separated};
 use super::matcher;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 
@@ -311,7 +312,9 @@ fn read_command(text: &str) -> Result<Command, String> {
     if let Some(message) = operator(&line) {
         return Err(message.to_owned());
     }
-    let mut segments = matcher::command_words(&line).into_iter();
+    let mut segments = matcher::command_words(&line)
+        .into_iter()
+        .map(|command| command.words);
     let (Some(words), None) = (segments.next(), segments.next()) else {
         return Err(
             "a target is one command; give each command of a chain its own target".to_owned(),
@@ -711,19 +714,69 @@ fn in_order(parts: &[Part], words: &[String], from: usize, taken: &mut [bool]) -
     Some(at)
 }
 
-/// Whether a step on `path`, relative to the same folder as the target,
-/// is on what `place` names: the file, or the folder or anything under it.
-pub(in crate::memory) fn under(place: &Place, path: &str) -> bool {
-    let given: Vec<&str> = path
-        .split('/')
-        .filter(|name| !name.is_empty() && *name != ".")
-        .collect();
+/// A path a step touches, as a memory's path target is matched against it:
+/// the tree it is in, and its names from that tree's root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StepPath {
+    pub(crate) base: Base,
+    pub(crate) names: Vec<String>,
+}
+
+/// The tree a step's path is in, which tells the path targets it may be
+/// on: a path target names a path from the root of a project's checkout.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Base {
+    /// In no repository: no path target is on it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the hook tells a folder in no repository apart once it walks each step's path to its checkout root (#326's step scope)"
+        )
+    )]
+    Outside,
+    /// In a repository whose project key is not known yet: only a global
+    /// memory's path targets may be on it.
+    Unresolved,
+    /// In a checkout of the project with this key: its memories' path
+    /// targets and global ones.
+    Project(String),
+}
+
+impl StepPath {
+    /// `path` as written, split into its names without `.` and empty ones,
+    /// in `base`.
+    pub(crate) fn written(path: &str, base: Base) -> Self {
+        Self {
+            base,
+            names: path
+                .split('/')
+                .filter(|name| !name.is_empty() && *name != ".")
+                .map(str::to_owned)
+                .collect(),
+        }
+    }
+}
+
+/// Whether a step on `path` is on what `place`, a path target of a memory
+/// of `project` (`None` for a global memory), names: the file, or the
+/// folder or anything under it, in a tree it may be on ([`Base`]).
+pub(in crate::memory) fn under(place: &Place, project: Option<&str>, path: &StepPath) -> bool {
+    let in_tree = match &path.base {
+        Base::Outside => false,
+        Base::Unresolved => project.is_none(),
+        Base::Project(key) => project.is_none_or(|wanted| wanted == key),
+    };
+    if !in_tree {
+        return false;
+    }
+    let given = &path.names;
     let fits = |count: usize| {
         given
             .iter()
             .zip(&place.names)
             .take(count)
-            .all(|(given, wanted)| wanted.as_deref().is_none_or(|wanted| wanted == *given))
+            .all(|(given, wanted)| wanted.as_deref().is_none_or(|wanted| wanted == given))
     };
     if place.folder {
         given.len() >= place.names.len() && fits(place.names.len())
@@ -760,10 +813,11 @@ pub(in crate::memory) fn path_key(first: &str) -> String {
     format!("{KEYED}p {first}\t")
 }
 
-/// The anchors of a memory's stored targets for slot 0: [`targeted`], and
-/// each target under its program's or first name's key with its stored
-/// text, which [`from_anchor`] reads back. None for a memory without one,
-/// or whose targets no longer read as targets.
+/// The anchors of a memory's stored targets for slot 0, as the keyword
+/// index holds them: [`targeted`], and each target under its program's or
+/// first name's key with its stored text, which [`from_anchor`] reads back
+/// once [`delivered`] places it. None for a memory without one, or whose
+/// targets no longer read as targets.
 pub(in crate::memory) fn anchors(targets: &[Target]) -> Vec<String> {
     let keyed: Vec<String> = targets
         .iter()
@@ -781,14 +835,63 @@ pub(in crate::memory) fn anchors(targets: &[Target]) -> Vec<String> {
     std::iter::once(targeted()).chain(keyed).collect()
 }
 
-/// The target an anchor of [`anchors`] holds.
-pub(in crate::memory) fn from_anchor(anchor: &str) -> Option<Target> {
+/// Stands for the project of a global memory's path target in the
+/// delivery index ([`delivered`]): no project key is `*`.
+const ANY_PROJECT: &str = "*";
+
+/// The anchor `anchor` of [`anchors`] is in the delivery index of a memory
+/// of `project` (`None` for a global memory): a path target's with the
+/// project after its first name's key, [`ANY_PROJECT`] for a global
+/// memory's, so a step is matched only with the targets of its own
+/// project's tree. Any other anchor as it is.
+///
+/// The project is joined in when the delivery index is built, from the
+/// memory's row as it is then, never stored in the keyword index: its
+/// triggers index a memory again when its text or targets change, not its
+/// scope or project, so a stored project would outlive a move.
+pub(in crate::memory) fn delivered<'a>(anchor: &'a str, project: Option<&str>) -> Cow<'a, str> {
+    let Some((first, stored)) = anchor
+        .strip_prefix(KEYED)
+        .and_then(|rest| rest.strip_prefix("p "))
+        .and_then(|rest| rest.split_once('\t'))
+    else {
+        return Cow::Borrowed(anchor);
+    };
+    let project = project.unwrap_or(ANY_PROJECT);
+    Cow::Owned(format!("{KEYED}p {first}\t{project}\t{stored}"))
+}
+
+/// The start of every path target's anchor, which [`delivered`] changes.
+pub(in crate::memory) fn path_anchor_start() -> String {
+    format!("{KEYED}p ")
+}
+
+/// A target as the delivery index holds it ([`delivered`]): for a path
+/// target, the project of its memory, `None` for a global memory's.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::memory) struct Keyed {
+    pub(in crate::memory) target: Target,
+    pub(in crate::memory) project: Option<String>,
+}
+
+/// The target an anchor of the delivery index holds ([`delivered`]); none
+/// for a path target's anchor without its project.
+pub(in crate::memory) fn from_anchor(anchor: &str) -> Option<Keyed> {
     let rest = anchor.strip_prefix(KEYED)?;
     let (kind, keyed) = rest.split_at_checked(1)?;
     let (_, text) = keyed.split_once('\t')?;
     match kind {
-        "c" => Some(Target::Command(text.to_owned())),
-        "p" => Some(Target::Path(text.to_owned())),
+        "c" => Some(Keyed {
+            target: Target::Command(text.to_owned()),
+            project: None,
+        }),
+        "p" => {
+            let (project, text) = text.split_once('\t')?;
+            Some(Keyed {
+                target: Target::Path(text.to_owned()),
+                project: (project != ANY_PROJECT).then(|| project.to_owned()),
+            })
+        }
         _ => None,
     }
 }
@@ -906,7 +1009,28 @@ mod tests {
             ("crates/<crate>/Cargo.toml", "crates/a/b/Cargo.toml", false),
             ("<crate>/src/", "store/src/lib.rs", true),
         ] {
-            assert_eq!(under(&place(target), path), holds, "{target} at {path}");
+            let at = StepPath::written(path, Base::Unresolved);
+            assert_eq!(
+                under(&place(target), None, &at),
+                holds,
+                "{target} at {path}"
+            );
+        }
+        // A project memory's target is in its project's tree alone, a
+        // global one's in any repository's, and no target outside one.
+        let target = place("src/render/");
+        let project = |key: &str| Base::Project(key.to_owned());
+        for (memory, base, holds) in [
+            (Some("p"), project("p"), true),
+            (Some("p"), project("q"), false),
+            (Some("p"), Base::Unresolved, false),
+            (Some("p"), Base::Outside, false),
+            (None, project("q"), true),
+            (None, Base::Unresolved, true),
+            (None, Base::Outside, false),
+        ] {
+            let at = StepPath::written("src/render/a.rs", base.clone());
+            assert_eq!(under(&target, memory, &at), holds, "{memory:?} at {base:?}");
         }
     }
 
@@ -927,8 +1051,35 @@ mod tests {
         assert!(held[2].starts_with(&command_key("git")), "{:?}", held[2]);
         assert!(held[3].starts_with(&path_key("src")), "{:?}", held[3]);
         assert!(held[4].starts_with(&path_key("")), "{:?}", held[4]);
-        let back: Vec<Target> = held[1..].iter().filter_map(|a| from_anchor(a)).collect();
-        assert_eq!(back, targets);
+        for project in [None, Some("github.com/example/app")] {
+            let back: Vec<Keyed> = held[1..]
+                .iter()
+                .filter_map(|a| from_anchor(&delivered(a, project)))
+                .collect();
+            let want: Vec<Keyed> = targets
+                .iter()
+                .map(|target| Keyed {
+                    target: target.clone(),
+                    project: matches!(target, Target::Path(_))
+                        .then_some(project)
+                        .flatten()
+                        .map(str::to_owned),
+                })
+                .collect();
+            assert_eq!(back, want, "{project:?}");
+        }
+        // A command's anchor, the mark and a path's anchor before its
+        // project is joined in are kept as they are, or refused.
+        assert_eq!(delivered(&held[1], Some("x")), held[1]);
+        assert_eq!(delivered(&held[0], Some("x")), held[0]);
+        assert_eq!(
+            from_anchor(&held[3]),
+            None,
+            "a path anchor holds its project"
+        );
+        assert!(
+            held[3].starts_with(&path_anchor_start()) && !held[1].starts_with(&path_anchor_start())
+        );
         assert!(anchors(&[]).is_empty(), "no mark without a target");
         assert_eq!(from_anchor("git push"), None);
         assert!(
