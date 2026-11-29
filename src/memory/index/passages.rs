@@ -292,9 +292,44 @@ pub(in crate::memory) fn bare_span(program: &str) -> String {
     format!("`{}`", program.to_lowercase())
 }
 
+/// The most words a program's span with its flags (`` `bun --hot` ``) may
+/// hold to be compared whole with the start of a command (#325): a span
+/// that long is a command line quoted whole rather than one use of a
+/// program, and the bound keeps the probes a command with many flags makes
+/// to this many.
+pub(in crate::memory) const MAX_FLAGGED_SPAN_WORDS: usize = 8;
+
+/// Whether `word`, after a program's flags, is the word that says what the
+/// program is run for (`release` in `bilby-sign --key release`): it starts
+/// with a letter and is no path and no `name=value`.
+pub(in crate::memory) fn word_after_flags(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !word.contains('/')
+        && !word.contains('=')
+}
+
+/// The anchor a code span of a program with its own flags and no word
+/// after them gives (`` `bun --env-file=.env.deploy` ``), single-spaced,
+/// the program lowercased as every program's name is, its flags as written,
+/// since `git -C` and `git -c` are two flags: it names the use a command
+/// starting with those words makes of the program (#325). The backticks
+/// keep it apart from every word's anchor.
+pub(in crate::memory) fn flagged_span(words: &[&str]) -> String {
+    let (program, flags) = words.split_first().map_or(("", &[][..]), |(p, f)| (*p, f));
+    let mut span = format!("`{}", program.to_lowercase());
+    for flag in flags {
+        span.push(' ');
+        span.push_str(flag);
+    }
+    span.push('`');
+    span
+}
+
 /// The literal anchors of `text`, lowercased: each code span's word, or a
 /// command's name with its next word when that is no flag (`git stash`,
-/// `ls` for `ls -la`), and every path- or identifier-shaped word.
+/// `ls` for `ls -la`), a program's span with its flags whole when no word
+/// follows them (see [`flagged_span`]), and every path- or
+/// identifier-shaped word.
 pub(in crate::memory) fn anchors(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for span in code_spans(text) {
@@ -313,15 +348,16 @@ pub(in crate::memory) fn anchors(text: &str) -> BTreeSet<String> {
                 first.to_owned()
             }
             Some(next) if !next.starts_with('-') => format!("{first} {next}"),
-            Some(_) => {
+            Some(flag) => {
                 // A word after the flags is read as the command's is
                 // (`bilby-sign --key release` names `bilby-sign release`).
-                if let Some(word) = words.find(|w| {
-                    w.starts_with(|c: char| c.is_ascii_alphabetic())
-                        && !w.contains('/')
-                        && !w.contains('=')
-                }) {
+                let rest: Vec<&str> = words.collect();
+                if let Some(word) = rest.iter().find(|w| word_after_flags(w)) {
                     found.insert(format!("{first} {word}").to_lowercase());
+                } else if rest.len() + 2 <= MAX_FLAGGED_SPAN_WORDS {
+                    let mut whole = vec![first, flag];
+                    whole.extend(rest);
+                    found.insert(flagged_span(&whole));
                 }
                 first.to_owned()
             }
@@ -547,11 +583,34 @@ mod tests {
         assert!(windows.contains(&bare_span("rg.exe")), "{windows:?}");
         let file = anchors("Update `CHANGELOG.md` first.");
         assert_eq!(file, BTreeSet::from(["changelog.md".to_owned()]));
+        // A program with flags and no word after them names one use of it,
+        // its span whole (#325).
         let used = anchors("Read them back with `git -C <folder>`.");
-        assert_eq!(used, BTreeSet::from(["git".to_owned()]));
+        assert_eq!(
+            used,
+            BTreeSet::from(["git".to_owned(), flagged_span(&["git", "-C", "<folder>"])])
+        );
+        assert_eq!(
+            flagged_span(&["Bun", "-C", "<Folder>"]),
+            "`bun -C <Folder>`"
+        );
+        let longest = ["x", "-a", "-b", "-c", "-d", "-e", "-f", "-g"];
+        assert_eq!(longest.len(), MAX_FLAGGED_SPAN_WORDS);
+        let held = anchors(&format!("`{}`", longest.join(" ")));
+        assert!(held.contains(&flagged_span(&longest)), "{held:?}");
+        let longer = anchors(&format!("`{} -h`", longest.join(" ")));
+        assert_eq!(
+            longer,
+            BTreeSet::from(["x".to_owned()]),
+            "a command line quoted whole"
+        );
         let flagged = anchors("Sign it with `bilby-sign --key release` first.");
         assert!(flagged.contains("bilby-sign release"), "{flagged:?}");
         assert!(!flagged.contains(&bare_span("bilby-sign")), "{flagged:?}");
+        assert!(
+            !flagged.contains(&flagged_span(&["bilby-sign", "--key", "release"])),
+            "a span with a word after its flags is named by that word: {flagged:?}"
+        );
         assert!(
             !anchors("`cargo --config build.jobs=4 test`").contains("cargo build.jobs=4"),
             "a flag's value is no subcommand"

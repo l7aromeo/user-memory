@@ -391,10 +391,13 @@ From user-memory, matching this step (if one applies, read it for the rest first
   the last 30 steps well enough. A command's program name alone (`git`)
   says only which program runs: it is an anchor of a memory that writes
   the program alone in a code span (`` `cargo` ``), which is about the
-  program, of one that names the command's subcommand too (`git tag`, or
-  "tagging" after `git tag`), and of any when the command names nothing
-  else (`pytest -x`), and it adds nothing to how well a passage matches
-  the command unless the memory is about the program. After a command,
+  program, of one whose span the command starts with, flags as written
+  (`` `bun --hot` `` at `bun --hot run dev`, not `` `git -C <folder>` `` at
+  `git -C . push`), which is about that use of it, of one that names the
+  command's subcommand too (`git tag`, or "tagging" after `git tag`), and
+  of any when the command names nothing else (`pytest -x`), and it adds
+  nothing to how well a passage matches the command unless the memory is
+  about the program or that use of it. After a command,
   the earlier steps count only once the command itself covers enough of
   the passage: they lift a passage the command points at, and never one
   it shares only a common program with. Words alone never push one, nor a
