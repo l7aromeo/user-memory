@@ -139,6 +139,23 @@ const READERS: &[&str] = &[
 /// is.
 const WRITERS: &[&str] = &["tee"];
 
+/// The shell's tests (#318), which run no program a memory names: each
+/// operand is a step only as the file a file test checks
+/// ([`FILE_TESTS`]), and a string or number comparison names no file.
+const SHELL_TESTS: &[&str] = &["[[", "[", "test"];
+
+/// The operators of a shell test that check the file after them
+/// (`[[ -f notes/a.txt ]]`), as bash's `test` documents them; `-t` checks a
+/// descriptor, not a file. The ones that compare two files (`-nt`, `-ot`,
+/// `-ef`) check the file before them too. Inside `[ ]`, `-a` also joins two
+/// tests, so `[ -f x -a -d y ]` reads `-d` as a file, which holds no anchor
+/// and so makes no step.
+const FILE_TESTS: &[&str] = &[
+    "-a", "-b", "-c", "-d", "-e", "-f", "-g", "-h", "-k", "-p", "-r", "-s", "-u", "-w", "-x", "-G",
+    "-L", "-N", "-O", "-S",
+];
+const FILE_COMPARISONS: &[&str] = &["-nt", "-ot", "-ef"];
+
 /// Shells whose `-c` script is the command line they run, and whose
 /// here-document is when they get no script otherwise ([`reads_script`]).
 const SHELLS: &[&str] = &["bash", "sh", "zsh"];
@@ -631,6 +648,12 @@ fn command_terms(line: &str, stems: &mut Stems, terms: &mut Terms) {
         };
         let (program, args) = (words[start].as_str(), &words[start + 1..]);
         let name = program_name(program);
+        if SHELL_TESTS.contains(&name.as_str()) {
+            for file in tested_files(args) {
+                file_part(file, stems, terms);
+            }
+            continue;
+        }
         if SHELLS.contains(&name.as_str())
             && let Some(script) = shell_script(args)
         {
@@ -665,6 +688,21 @@ fn command_terms(line: &str, stems: &mut Stems, terms: &mut Terms) {
             file_part(&args[path], stems, terms);
         }
     }
+}
+
+/// The files a shell test's operands check: the word after each file
+/// test, and both words beside a comparison of two files.
+fn tested_files(args: &[String]) -> Vec<&str> {
+    let mut files = Vec::new();
+    for (at, arg) in args.iter().enumerate() {
+        if FILE_TESTS.contains(&arg.as_str()) || FILE_COMPARISONS.contains(&arg.as_str()) {
+            files.extend(args.get(at + 1).map(String::as_str));
+        }
+        if FILE_COMPARISONS.contains(&arg.as_str()) && at > 0 {
+            files.push(args[at - 1].as_str());
+        }
+    }
+    files
 }
 
 /// Adds `path`, a file a command reads or writes, to `terms` as a part of
@@ -2328,6 +2366,59 @@ mod tests {
             assert!(terms.anchors.is_superset(&part.anchors));
             assert!(terms.stems.is_superset(&part.stems));
         }
+    }
+
+    /// A shell test names no program, and a file only where it checks one
+    /// (#318).
+    #[test]
+    fn a_shell_test_names_only_the_files_it_checks() {
+        let files = |line: &str| -> Vec<BTreeSet<String>> {
+            of(Kind::Command, line)
+                .parts
+                .into_iter()
+                .filter(|part| part.file)
+                .map(|part| part.anchors)
+                .collect()
+        };
+        for line in [
+            "[[ -f notes/drafts/msg.txt ]]",
+            "[ -d notes/drafts/msg.txt ]",
+            "test -e notes/drafts/msg.txt",
+            "[[ ! -s notes/drafts/msg.txt ]]",
+            "[[ notes/drafts/msg.txt -nt build.log ]]",
+            "[[ build.log -ot notes/drafts/msg.txt ]]",
+        ] {
+            let checked = files(line);
+            assert!(
+                checked
+                    .iter()
+                    .any(|part| part.contains("notes/drafts/msg.txt")),
+                "{line}: {checked:?}"
+            );
+        }
+        for line in [
+            "[[ $v > notes/drafts/msg.txt ]]",
+            "[ \"$a\" = notes/drafts/msg.txt ]",
+            "test notes/drafts/msg.txt != other.txt",
+            "[[ -t 1 ]]",
+        ] {
+            let terms = of(Kind::Command, line);
+            assert!(
+                !terms.anchors.contains("notes/drafts/msg.txt"),
+                "{line}: {terms:?}"
+            );
+            assert!(
+                terms.parts.iter().all(|part| part.file),
+                "{line}: {terms:?}"
+            );
+        }
+        // No program part either, so `[[` itself is no term.
+        let checked = of(Kind::Command, "[[ -f notes/drafts/msg.txt ]] && echo ready");
+        assert!(!checked.anchors.contains("[["), "{checked:?}");
+        assert!(
+            !checked.stems.iter().any(|stem| stem.contains('[')),
+            "{checked:?}"
+        );
     }
 
     /// A program given by its path, with either separator and Windows'
