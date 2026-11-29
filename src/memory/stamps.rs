@@ -46,7 +46,7 @@ pub const AGENT: &str = "agent";
 /// passed over, so a memory the undo gave back names who wrote what it
 /// says again. An import's client is the importer's, not the author's, so
 /// none is given for one.
-const WRITER: &str = "coalesce((SELECT origin||char(31)||CASE op WHEN 'import' THEN '' ELSE client END FROM memory_events e WHERE memory_id={id} AND op NOT IN ('confirm','distinct','origin_removed') AND NOT {undone} ORDER BY seq DESC LIMIT 1),char(31))";
+const WRITER: &str = "coalesce((SELECT origin||char(31)||CASE op WHEN 'import' THEN '' ELSE client END FROM memory_events e WHERE memory_id={id} AND op NOT IN ('confirm','distinct','origin_removed','no_targets') AND NOT {undone} ORDER BY seq DESC LIMIT 1),char(31))";
 
 /// The columns a rule's print covers: what the rule says, where it
 /// applies and what ends it. Not its project key, so a move or a rekey
@@ -89,7 +89,7 @@ fn printed() -> String {
 /// The conversation origin of the latest change to the memory `{id}` names,
 /// empty when none was given: a confirmation, a distinct pair or a removed
 /// conversation changes nothing a session is told of.
-const LATEST_ORIGIN: &str = "coalesce((SELECT origin FROM memory_events WHERE memory_id={id} AND op NOT IN ('confirm','distinct','origin_removed') ORDER BY seq DESC LIMIT 1),'')";
+const LATEST_ORIGIN: &str = "coalesce((SELECT origin FROM memory_events WHERE memory_id={id} AND op NOT IN ('confirm','distinct','origin_removed','no_targets') ORDER BY seq DESC LIMIT 1),'')";
 
 /// The one conversation origin of every change to the memory `{id}` names
 /// after the event `{seq}`, empty when there were several or one gave
@@ -97,7 +97,7 @@ const LATEST_ORIGIN: &str = "coalesce((SELECT origin FROM memory_events WHERE me
 /// another session made before it. Event numbers are reused once pruning
 /// drops the newest event, so on a store with no event for the pruning age,
 /// a change landing at or below a session's number is missed once.
-const ONLY_ORIGIN: &str = "coalesce((SELECT CASE WHEN count(DISTINCT origin)=1 THEN max(origin) END FROM memory_events WHERE memory_id={id} AND seq>{seq} AND op NOT IN ('confirm','distinct','origin_removed')),'')";
+const ONLY_ORIGIN: &str = "coalesce((SELECT CASE WHEN count(DISTINCT origin)=1 THEN max(origin) END FROM memory_events WHERE memory_id={id} AND seq>{seq} AND op NOT IN ('confirm','distinct','origin_removed','no_targets')),'')";
 
 /// Where a session's snapshot stands in the store's count of its changes,
 /// as the store wrote it: a string a hook keeps and sends back as it is,

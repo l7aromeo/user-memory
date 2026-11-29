@@ -46,14 +46,15 @@ use uuid::Uuid;
 /// A memory's condition (#121) ending writes `ended`, and its end record
 /// removed while the memory stays (the user's reopening) writes
 /// `reopened`; `before` holds the condition with the end record, so the
-/// history shows both after a reopening.
+/// history shows both after a reopening. The user's choice that a memory
+/// needs no targets (#326) writes `no_targets` (`review::targets`).
 pub(super) const EVENTS: &str = "CREATE TABLE IF NOT EXISTS memory_events (
     seq INTEGER PRIMARY KEY,
     memory_id TEXT NOT NULL,
     at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     last_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     count INTEGER NOT NULL DEFAULT 1 CHECK(count >= 1),
-    op TEXT NOT NULL CHECK(op IN ('record','confirm','update','supersede','merge','forget','import','revive','distinct','stale','move','origin_removed','ended','reopened')),
+    op TEXT NOT NULL CHECK(op IN ('record','confirm','update','supersede','merge','forget','import','revive','distinct','stale','move','origin_removed','ended','reopened','no_targets')),
     origin TEXT NOT NULL DEFAULT '',
     client TEXT NOT NULL DEFAULT '',
     before TEXT CHECK(before IS NULL OR json_valid(before)),
@@ -160,7 +161,7 @@ WHEN EXISTS (SELECT 1 FROM memories WHERE id=OLD.memory_id) BEGIN
 END;";
 
 /// Every operation an event can name, as the table's check lists them.
-pub(super) const OPS: [&str; 14] = [
+pub(super) const OPS: [&str; 15] = [
     "record",
     "confirm",
     "update",
@@ -175,6 +176,7 @@ pub(super) const OPS: [&str; 14] = [
     "origin_removed",
     "ended",
     "reopened",
+    "no_targets",
 ];
 
 /// The character that tells an import's name from a time in `imported`:

@@ -263,7 +263,7 @@ says where the origin comes from.
 ## Consolidation review
 
 `review` (CLI `user-memory review [--project P]… [--max-groups N]
-[--keep ID]…`) runs only when the user asks. It changes no memory. It groups
+[--keep ID]… [--no-targets ID]…`) runs only when the user asks. It changes no memory. It groups
 (each member with its id, title and content):
 
 - **recent** — first: the rules added or changed in the last 30 days, then the
@@ -283,6 +283,31 @@ says where the origin comes from.
   ([held back](how-it-works.md#held-back-before-it-runs)); each member's
   `overrides` says in how many. Show them to the user: confirming a note
   makes it hold again, and changing or forgetting it are the other ways;
+- **narrow_targets** — next: memories whose [targets](memory-model.md#targets)
+  were read in 3 or more sessions since they were set and never shown or
+  held, so the targets may miss the steps the memory is needed at; each
+  member carries its `applies_to` and `use` (`read`). Propose broader
+  targets, such as the program alone or the folder, and update only with
+  the user's yes;
+- **broad_targets** — memories whose targets were shown or held in 10 or
+  more sessions since they were set and never read, so they may fire where
+  the memory doesn't apply; `use` counts `shown`, `held` and `overridden`
+  (the sessions that ran past its hold). Show them and change nothing
+  unless the user asks. Sessions count from the memory's latest change that
+  starts its hold count again, which setting targets is;
+- **untargeted** — memories in force with no targets, rules first, then by
+  the sessions that read them where no hook showed them; patterns are left
+  out. Each member carries `use` (`read`, `shown`) and `spans`, its code
+  spans that read as targets, which are hints: propose targets, or none,
+  from the whole text, show the user the batch, and with their yes update
+  each with `applies_to` alone, which keeps who the memory came from. The
+  ones the user says need none go to `review` with `no_targets` (CLI
+  `--no-targets ID`, repeatable, at most 20, the user's yes via
+  `user_confirmed`), which records each, reports how many were new as
+  `no_targets`, and keeps them out of this group until targets are set.
+  The choice is a `no_targets` event in the memory's history; an export
+  carries it for the memories it exports, and an import adds it with the
+  memories it adds;
 - **duplicate** — the same memory recorded more than once in one scope
   (merge with `supersedes` + `merge`);
 - **redundant** — a project memory that repeats a global one (forget the copy);

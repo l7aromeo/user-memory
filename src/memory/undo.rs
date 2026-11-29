@@ -248,6 +248,7 @@ fn plan(tx: &Connection, named: &str, memory: &Touched) -> Result<Option<Plan>> 
             "distinct" => "distinct",
             "ended" => "ended",
             "reopened" => "reopened",
+            "no_targets" => "no_targets",
             // No write but an insert records, and the memory existed.
             _ => "record",
         };

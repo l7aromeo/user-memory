@@ -292,6 +292,16 @@ fn distinct(s: &Store) -> &'static str {
     "distinct"
 }
 
+fn no_targets(s: &Store) -> &'static str {
+    let id = s.record("writing", "Writes in short sentences", &[]);
+    s.value(&["review", "--no-targets", &id]);
+    let event = last(s, &id);
+    assert_eq!(event["op"], "no_targets", "{event}");
+    assert_eq!(event["client"], "cli", "{event}");
+    assert!(event.get("before").is_none(), "{event}");
+    "no_targets"
+}
+
 fn stale(s: &Store) -> &'static str {
     let a = s.record(
         "habits",
@@ -431,6 +441,7 @@ const CASES: &[Case] = &[
     origin_removed,
     ended,
     reopened,
+    no_targets,
 ];
 
 // Each operation writes its event, and every operation the store knows has

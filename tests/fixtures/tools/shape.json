@@ -855,6 +855,14 @@
           },
           "default": []
         },
+        "no_targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "default": []
+        },
         "user_confirmed": {
           "type": "boolean",
           "default": false

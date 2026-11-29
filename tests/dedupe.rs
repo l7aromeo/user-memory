@@ -1351,14 +1351,20 @@ fn one_page(value: Value, page_size_given: bool) -> Value {
     value["memories"].clone()
 }
 
-/// A review's groups other than `recent`, which lists every memory these
-/// tests just recorded.
+/// A review's consolidation groups: not `recent`, which lists every memory
+/// these tests just recorded, nor the targets kinds, which list every
+/// memory recorded without targets (`tests/review_targets.rs`).
 fn consolidation(review: &Value) -> Vec<Value> {
     review["groups"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|group| group["kind"] != "recent")
+        .filter(|group| {
+            !matches!(
+                group["kind"].as_str(),
+                Some("recent" | "narrow_targets" | "broad_targets" | "untargeted")
+            )
+        })
         .cloned()
         .collect()
 }

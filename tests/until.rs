@@ -1039,6 +1039,14 @@ const READS_EVERY_STATUS: &[(&str, &str)] = &[
     ("migrate::to_v7", "a migration step"),
     ("migrate::to_v14", "a migration step"),
     (
+        "targets::decline",
+        "checks the targets of the memories the user named, ended or not",
+    ),
+    (
+        "migrate::to_v18",
+        "a migration step: its trigger clears a decline when any memory gets targets",
+    ),
+    (
         "migrate::to_v16",
         "a migration step: its triggers refuse a key any memory holds, ended or not",
     ),

@@ -273,6 +273,12 @@ targets is matched at command and file steps only through them. The store
 keeps them sorted and deduplicated, and promises no order; `record`'s reply
 shows how each one was read. More than 8 after deduplication are refused,
 never cut. Existing memories get none on upgrade: only a write adds them.
+[Review](tools.md#consolidation-review) proposes targets for memories
+without them (`untargeted`), for the user's yes, and flags targets that
+seem too narrow (`narrow_targets`: read, never shown) or too broad
+(`broad_targets`: shown, never read). A memory the user says needs none
+is recorded with review's `no_targets` and left out of `untargeted` until
+its targets are set.
 
 On `update` a list replaces the targets, `[]` or `null` clears them (CLI
 `--no-applies-to`), and leaving the field out keeps them. Changing only the
@@ -298,7 +304,7 @@ on the command line) returns them, oldest first:
 
 | Field | Meaning |
 |---|---|
-| `op` | `record`, `confirm`, `update`, `supersede`, `merge`, `forget`, `import`, `revive`, `distinct`, `stale`, `move` or `origin_removed`. |
+| `op` | `record`, `confirm`, `update`, `supersede`, `merge`, `forget`, `import`, `revive`, `distinct`, `stale`, `move`, `origin_removed`, `ended`, `reopened` or `no_targets` (the user said it needs no [targets](#targets)). |
 | `at` | When it happened. |
 | `last_at`, `count` | For confirmations: a confirmation right after another adds to that event instead of a new one, so a rule restated every session keeps one. |
 | `origin` | The conversation, when the change named one. |
