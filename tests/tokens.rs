@@ -38,14 +38,19 @@ const LATE: Duration = Duration::from_millis(100);
 /// read a refused request's body, each of them resets.
 const LATE_ROUNDS: usize = 5;
 
-/// How long the server waits for a refused request's body. A refused
-/// request without a body is answered sooner than this, so a client with a
-/// bad token is not slowed.
+/// How long a closing connection reads what its client still sends,
+/// src/remote/linger.rs's `LINGER`. A refused request is answered sooner
+/// than this, so a client with a bad token is not slowed.
 const BODY_WAIT: Duration = Duration::from_secs(2);
 
-/// The longest a refused request whose body never comes waits for its
-/// answer: [`BODY_WAIT`], and room on a loaded machine.
+/// The longest a refused request's connection stays open after its answer
+/// while its client sends more, or nothing: [`BODY_WAIT`], and room on a
+/// loaded machine.
 const NO_BODY_ANSWER: Duration = Duration::from_secs(10);
+
+/// How much a caller that keeps sending writes at a time, every [`LATE`]:
+/// slow enough that a 2 MiB body is far from done when the linger ends.
+const TRICKLE_BYTES: usize = 1024;
 
 /// The shared token file's token.
 const SHARED: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -1812,14 +1817,72 @@ fn a_refused_request_whose_body_comes_late_still_reads_its_401() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+// A refused request whose body never comes is answered, and its connection
+// closed once the linger ends with nothing more read.
 #[test]
-fn a_refused_request_whose_body_never_comes_is_answered_after_the_wait() {
+fn a_refused_request_whose_body_never_comes_is_closed_after_the_linger() {
     let host = Host::start();
     let started = std::time::Instant::now();
     let answer = host.late_initialize("not-a-token", false).unwrap();
     assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
     let waited = started.elapsed();
     assert!(waited < NO_BODY_ANSWER, "{waited:?}");
+}
+
+// A caller that keeps sending a refused body holds its connection no longer
+// than the close's linger: it reads its 401 at once, the server stops
+// writing, and once the linger ends it stops reading too, however much of
+// the declared body is still to come, so the caller's writes fail (#331).
+#[test]
+fn a_caller_that_keeps_sending_a_refused_body_is_closed_after_the_linger() {
+    let host = Host::start();
+    let mut socket = TcpStream::connect(&host.address).unwrap();
+    socket.set_read_timeout(Some(STUCK)).unwrap();
+    socket
+        .write_all(
+            format!(
+                "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer not-a-token\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                host.address,
+                2 * 1024 * 1024
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    let started = std::time::Instant::now();
+    let mut writer = socket.try_clone().unwrap();
+    // When the caller's writes started to fail, or none when it gave up.
+    let trickle = std::thread::spawn(move || {
+        let chunk = vec![b' '; TRICKLE_BYTES];
+        while started.elapsed() < NO_BODY_ANSWER {
+            if writer.write_all(&chunk).is_err() {
+                return Some(started.elapsed());
+            }
+            std::thread::sleep(LATE);
+        }
+        None
+    });
+    let mut answer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let mut answered = None;
+    // The answer ends with the server's end of writing; a reset at the
+    // linger's end, with bytes still arriving, ends the read too.
+    while let Ok(read) = socket.read(&mut chunk) {
+        if read == 0 {
+            break;
+        }
+        answer.extend_from_slice(&chunk[..read]);
+        answered.get_or_insert_with(|| started.elapsed());
+    }
+    let closed = trickle.join().unwrap();
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.starts_with("HTTP/1.1 401"), "{answer}");
+    let answered = answered.unwrap();
+    assert!(answered < BODY_WAIT, "answered after {answered:?}");
+    let closed = closed.expect("the server still read the caller's body after the linger");
+    assert!(
+        closed >= BODY_WAIT,
+        "closed after {closed:?}, before the linger"
+    );
 }
 
 #[test]
