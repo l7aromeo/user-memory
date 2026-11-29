@@ -17,7 +17,7 @@
 
 use super::delivery::{DeliveryIndex, Error, POSTING_BYTES, Row, View, prefix, u32_at};
 use crate::memory::index::{
-    passages::{self, CONTEXT_SLOT},
+    passages::{self, CONTEXT_SLOT, WINDOWS_PROGRAM},
     stems::{Field, Stems, token},
     weights::{ANCHOR_WEIGHT, rarity, weight},
 };
@@ -302,6 +302,12 @@ pub(crate) struct Terms {
     /// The part is one file a command reads or writes, tested as a step of
     /// the file tools is (see [`Matched::on_command`]).
     pub(crate) file: bool,
+    /// The anchors that name only which program a command runs (`git`,
+    /// `git.exe`), not what it runs it for (#302), and the stems of its
+    /// subcommand, which with the program's name say what for. Kept, as
+    /// `parts`, for the action that fires.
+    pub(crate) programs: BTreeSet<String>,
+    pub(crate) subcommand_stems: BTreeSet<String>,
 }
 
 impl Terms {
@@ -314,6 +320,9 @@ impl Terms {
         self.stems.extend(part.stems.iter().cloned());
         self.anchors.extend(part.anchors.iter().cloned());
         self.paths.extend(part.paths.iter().cloned());
+        self.programs.extend(part.programs.iter().cloned());
+        self.subcommand_stems
+            .extend(part.subcommand_stems.iter().cloned());
         self.parts.push(part);
     }
 }
@@ -767,10 +776,6 @@ fn program_name(program: &str) -> String {
     }
 }
 
-/// The extension a Windows program's file has, which a command may write
-/// and a memory leaves out (`cargo.exe publish` is `cargo publish`).
-const WINDOWS_PROGRAM: &str = ".exe";
-
 /// Whether a reading command's argument is a path it reads: no flag, no
 /// quoted text, and an anchor of its own.
 fn path_argument(arg: &str) -> bool {
@@ -837,6 +842,7 @@ fn part_terms<'a>(
         spelled.extend(passages::anchors(program));
         spelled.extend(named);
         part.anchors.extend(spelled.iter().cloned());
+        part.programs.extend(spelled.iter().cloned());
         part.paths.push(spelled);
     }
     part.words(stems, if windows { &name } else { program });
@@ -848,6 +854,7 @@ fn part_terms<'a>(
         .find(|arg| word_argument(arg) && !arg.contains('/'))
     {
         part.anchors.insert(format!("{name} {word}").to_lowercase());
+        part.subcommand_stems.extend(stems.all(word));
     }
     for arg in args.iter().filter(|arg| !arg.starts_with('-')) {
         path_terms(arg, stems, &mut part);
@@ -1044,6 +1051,15 @@ struct Wanted {
     parts: u64,
     /// The parts of the action that fired holding it as an anchor.
     anchor_parts: u64,
+    /// It is an anchor of the action that fired other than its program's
+    /// name (see [`Terms::programs`]).
+    specific: bool,
+    /// It is a program name's anchor of the action that fired.
+    program: bool,
+    /// The parts of the action that fired whose program's name it is.
+    program_parts: u64,
+    /// The parts of the action that fired whose subcommand's stem it is.
+    subcommand_parts: u64,
 }
 
 /// One passage the window matched, with the memory's best score.
@@ -1086,6 +1102,10 @@ pub(crate) struct Matched {
     /// bars apply; a passage only reads reach is tested as after the read
     /// tool, on `mixed`.
     pub(crate) on_command: bool,
+    /// Every anchor of the action that fired it holds names only the
+    /// command's program, such as `git` (#302); the delivery bench counts
+    /// these needs apart.
+    pub(crate) program_only: bool,
 }
 
 impl Matched {
@@ -1373,8 +1393,13 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
     let mut part_of: HashMap<Vec<u8>, u64> = HashMap::new();
     // The parts that read a file.
     let mut reads = 0u64;
+    // The parts whose subcommand each stem is.
+    let mut subcommand_of: HashMap<Vec<u8>, u64> = HashMap::new();
     for (i, part) in fired_parts.iter().enumerate() {
         let bit = 1u64 << i.min(MAX_PARTS - 1);
+        for stem in &part.subcommand_stems {
+            *subcommand_of.entry(key(false, stem)).or_default() |= bit;
+        }
         if part.file {
             reads |= bit;
         }
@@ -1387,6 +1412,17 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             *part_of.entry(key).or_default() |= bit;
         }
     }
+    // The action that fired names nothing but its program (`pytest -x`):
+    // the program's name is all it says, so it anchors alone.
+    let bare = window
+        .actions
+        .back()
+        .is_some_and(|(_, terms, _)| terms.anchors.iter().all(|a| terms.programs.contains(a)));
+    let programs: HashSet<Vec<u8>> = window
+        .actions
+        .back()
+        .map(|(_, terms, _)| terms.programs.iter().map(|a| key(true, a)).collect())
+        .unwrap_or_default();
     for (i, (kind, terms, failed)) in window.actions.iter().enumerate() {
         let age = (newest - i) as f64;
         let fired = i == newest;
@@ -1403,7 +1439,13 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             } else {
                 0
             };
+            let program = anchor && programs.contains(&key);
             let w = wanted.entry(key).or_default();
+            w.specific |= fired && anchor && !program;
+            w.program |= fired && program;
+            if fired && program {
+                w.program_parts |= bits;
+            }
             w.weight = w.weight.max(weight);
             w.fired |= fired;
             w.failed |= fired && *failed;
@@ -1430,15 +1472,35 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
         passages: BTreeMap<u16, Passage>,
     }
     let mut found: HashMap<u32, Hits> = HashMap::new();
+    // The memories that write the fired command's program alone in a code
+    // span (`` `cargo` ``), which name the program rather than one use of
+    // it (`` `git -C <folder>` ``).
+    let mut bare_memories: HashSet<u32> = HashSet::new();
+    if let Some((_, terms, _)) = window.actions.back() {
+        for p in &terms.programs {
+            if let Some(Found { rows, .. }) =
+                source.postings(&key(true, &passages::bare_span(p)))?
+            {
+                bare_memories.extend(rows.iter().map(|(row, _)| row.memory));
+            }
+        }
+    }
     // What the action that fired could score at most, as a whole and by
     // part: each of its terms once as text, a term no memory holds as rare
-    // as one memory's, and each path it names once (see `Terms::paths`).
+    // as one memory's, and each path it names once (see `Terms::paths`),
+    // all but its program's name, which says only which program runs.
     let mut possible = 0.0;
     let mut possible_parts = vec![0.0; parts];
+    let mut program_paths: HashSet<usize> = HashSet::new();
     for (key, want) in &wanted {
         let postings = source.postings(key)?;
         let anchor = key.first() == Some(&b'a');
-        if want.fired {
+        if want.program
+            && let Some(&p) = path_of.get(key)
+        {
+            program_paths.insert(p);
+        }
+        if want.fired && !want.program {
             let holders = postings.as_ref().map_or(1, |f| f.holders.max(1));
             let base = if anchor {
                 ANCHOR_WEIGHT
@@ -1505,6 +1567,12 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
                 ));
                 (&mut entry.1, &mut entry.2, &mut entry.3)
             };
+            // The program's name adds to the share only of a memory that
+            // names the program itself.
+            if want.program && !bare_memories.contains(&row.memory) {
+                merge(flags, want);
+                continue;
+            }
             total.add(gain);
             merge(flags, want);
             if parts > 1 {
@@ -1512,8 +1580,21 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             }
         }
     }
+    // Each part's subcommand as a stem, looked up only to tell whether a
+    // memory names it beside the program, never scored: a word after flags
+    // may be a pattern (`rg -n foo`) as well as a subcommand.
+    for (probe, bits) in &subcommand_of {
+        let Some(Found { rows: list, .. }) = source.postings(probe)? else {
+            continue;
+        };
+        for (row, _) in list {
+            if let Some(hits) = found.get_mut(&row.memory) {
+                hits.whole_wanted.subcommand_parts |= *bits;
+            }
+        }
+    }
     for (p, (best, bits)) in paths.into_iter().enumerate() {
-        if joined[p] != p {
+        if joined[p] != p || program_paths.contains(&p) {
             continue;
         }
         // As written, a path no memory holds is as rare as one memory's.
@@ -1549,6 +1630,15 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
         split.join(own_split);
         // Reached through reads of files alone, as after the read tool.
         let read_only = flags.anchor_parts != 0 && flags.anchor_parts & !reads == 0;
+        // The program's name alone anchors a memory that names the program
+        // itself, one that names the same command's subcommand too, or any
+        // when the command names nothing else (`pytest -x`). It says only
+        // which program runs, not what for (#302).
+        let program_only = flags.anchored && !flags.specific;
+        let named = bare
+            || !program_only
+            || bare_memories.contains(&memory)
+            || flags.program_parts & flags.subcommand_parts != 0;
         matched.push(Matched {
             memory: memory as usize,
             slot: i64::from(row.slot),
@@ -1575,10 +1665,11 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             },
             fired: flags.fired,
             failed: flags.failed,
-            anchored: flags.anchored,
-            command: flags.command && !read_only,
+            anchored: flags.anchored && named,
+            command: flags.command && !read_only && named,
             on_command: on_command && !read_only,
             fewest: flags.fewest,
+            program_only,
         });
     }
     matched.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.memory.cmp(&b.memory)));
@@ -1670,6 +1761,11 @@ fn merge(into: &mut Wanted, other: &Wanted) {
     into.failed |= other.failed;
     into.anchored |= other.anchored;
     into.command |= other.command;
+    into.specific |= other.specific;
+    into.program |= other.program;
+    into.program_parts |= other.program_parts;
+    into.subcommand_parts |= other.subcommand_parts;
+
     if other.fewest > 0 && (into.fewest == 0 || other.fewest < into.fewest) {
         into.fewest = other.fewest;
     }

@@ -280,6 +280,18 @@ fn trimmed(word: &str) -> &str {
         .trim_end_matches(SURROUNDING)
 }
 
+/// The extension a Windows program's file has, which a command may write
+/// and a memory leaves out (`cargo.exe publish` is `cargo publish`).
+pub(in crate::memory) const WINDOWS_PROGRAM: &str = ".exe";
+
+/// The anchor a code span holding `program` alone gives besides the
+/// program's name (`` `cargo` ``): it names the program, where a span with
+/// the program's own arguments (`` `git -C <folder>` ``) names one use of
+/// it (#302). The backticks keep it apart from every word's anchor.
+pub(in crate::memory) fn bare_span(program: &str) -> String {
+    format!("`{}`", program.to_lowercase())
+}
+
 /// The literal anchors of `text`, lowercased: each code span's word, or a
 /// command's name with its next word when that is no flag (`git stash`,
 /// `ls` for `ls -la`), and every path- or identifier-shaped word.
@@ -292,9 +304,27 @@ pub(in crate::memory) fn anchors(text: &str) -> BTreeSet<String> {
             continue;
         };
         let anchor = match words.next() {
-            None => first.to_owned(),
+            None => {
+                // A file alone is no program (`` `CHANGELOG.md` ``), though
+                // a Windows program's is (`` `rg.exe` ``).
+                if !path_like(first) || first.to_lowercase().ends_with(WINDOWS_PROGRAM) {
+                    found.insert(bare_span(first));
+                }
+                first.to_owned()
+            }
             Some(next) if !next.starts_with('-') => format!("{first} {next}"),
-            Some(_) => first.to_owned(),
+            Some(_) => {
+                // A word after the flags is read as the command's is
+                // (`bilby-sign --key release` names `bilby-sign release`).
+                if let Some(word) = words.find(|w| {
+                    w.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && !w.contains('/')
+                        && !w.contains('=')
+                }) {
+                    found.insert(format!("{first} {word}").to_lowercase());
+                }
+                first.to_owned()
+            }
         };
         found.insert(anchor.to_lowercase());
     }
@@ -502,6 +532,30 @@ mod tests {
                 .any(|a| a.contains('3'))
         );
         assert!(anchors("Plain words, e.g. these, i.e. not files.").is_empty());
+    }
+
+    /// A span of the program alone names the program, and one with its
+    /// flags first names the word after them as a command does (#302).
+    #[test]
+    fn a_program_span_names_the_program_or_the_word_after_its_flags() {
+        let bare = anchors("Never run `cargo` while another build runs.");
+        assert!(
+            bare.contains("cargo") && bare.contains(&bare_span("cargo")),
+            "{bare:?}"
+        );
+        let windows = anchors("`rg.exe` is ripgrep here.");
+        assert!(windows.contains(&bare_span("rg.exe")), "{windows:?}");
+        let file = anchors("Update `CHANGELOG.md` first.");
+        assert_eq!(file, BTreeSet::from(["changelog.md".to_owned()]));
+        let used = anchors("Read them back with `git -C <folder>`.");
+        assert_eq!(used, BTreeSet::from(["git".to_owned()]));
+        let flagged = anchors("Sign it with `bilby-sign --key release` first.");
+        assert!(flagged.contains("bilby-sign release"), "{flagged:?}");
+        assert!(!flagged.contains(&bare_span("bilby-sign")), "{flagged:?}");
+        assert!(
+            !anchors("`cargo --config build.jobs=4 test`").contains("cargo build.jobs=4"),
+            "a flag's value is no subcommand"
+        );
     }
 
     #[test]

@@ -388,10 +388,16 @@ From user-memory, matching this step (if one applies, read it for the rest first
   the line's own.
 - **What is pushed:** a passage that holds an anchor the step names (a
   command with its next word, a path, a code span) and matches the work of
-  the last 30 steps well enough. After a command, the earlier steps count
-  only once the command itself covers enough of the passage: they lift a
-  passage the command points at, and never one it shares only a common
-  program with, such as `git`. Words alone never push one. Each line
+  the last 30 steps well enough. A command's program name alone (`git`)
+  says only which program runs: it is an anchor of a memory that writes
+  the program alone in a code span (`` `cargo` ``), which is about the
+  program, of one that names the command's subcommand too (`git tag`, or
+  "tagging" after `git tag`), and of any when the command names nothing
+  else (`pytest -x`), and it adds nothing to how well a passage matches
+  the command unless the memory is about the program. After a command,
+  the earlier steps count only once the command itself covers enough of
+  the passage: they lift a passage the command points at, and never one
+  it shares only a common program with. Words alone never push one. Each line
   names the memory's id, then the passage. A passage of an agent's note
   follows `An agent's note:`, so the agent never takes it for your word,
   and one of a rule's type (a preference, constraint or value), whose text
@@ -452,8 +458,8 @@ line, as in a push.
   as pushed.
 - **What holds:** the user's rules and other stated memories, and an
   agent's note about the work. An agent's note of a rule's type and an
-  inference never hold. Words alone never hold, nor an anchor that many
-  memories share, unless the steps around it match too.
+  inference never hold. Words alone never hold, nor a program's name
+  alone, as for a push.
 - **How much:** at most five passages within 2,000 characters. The rest
   the command names are pushed after it runs.
 - **How it reads:** Claude Code shows the reason as
