@@ -387,6 +387,73 @@ const SHORT_SESSIONS: [(&str, &str); 2] = [
 /// an idle session (a quarter of the bound) and some slack.
 const PAST_IDLE: Duration = Duration::from_millis(1800);
 
+/// Shorter than the test's idle bound, by more than the session clock moves
+/// while [`SessionClock::until_let_go`] waits.
+const WITHIN_IDLE: Duration = Duration::from_millis(500);
+
+/// A session clock a test sets for its host, through a debug build's
+/// `USER_MEMORY_TEST_SESSION_CLOCK`: it starts at 0 ms, the host reads it
+/// for every request and stream it notes, and it sweeps its sessions each
+/// time the test moves it on, so the test orders its steps against the
+/// sweep rather than against the runner's speed.
+struct SessionClock {
+    path: std::path::PathBuf,
+    now: std::cell::Cell<u64>,
+}
+
+impl SessionClock {
+    /// A host with [`SHORT_SESSIONS`]' idle bound on a clock this test
+    /// sets, whose write turn, once a test holds it, waits until the test
+    /// lets go rather than 3 s.
+    fn host() -> (Host, Self) {
+        let root = root();
+        let clock = Self {
+            path: root.path().join("session-clock"),
+            now: std::cell::Cell::new(0),
+        };
+        fs::write(&clock.path, "0\n").unwrap();
+        let path = clock.path.to_str().unwrap().to_owned();
+        let host = Host::start_with(
+            root,
+            None,
+            &[
+                SHORT_SESSIONS[0],
+                ("USER_MEMORY_TURN_WAIT_MS", "60000"),
+                ("USER_MEMORY_TEST_SESSION_CLOCK", &path),
+            ],
+        );
+        (host, clock)
+    }
+
+    /// Moves the clock on by `by` and waits for the host's sweep at the new
+    /// time; the streams open across its sessions then.
+    fn advance(&self, by: Duration) -> usize {
+        let now = self.now.get() + u64::try_from(by.as_millis()).unwrap();
+        self.now.set(now);
+        fs::write(&self.path, format!("{now}\n")).unwrap();
+        let mut swept = self.path.clone().into_os_string();
+        swept.push(".swept");
+        let mut open = None;
+        time::until("the sweep at the new time", || {
+            // The line is whole once it ends; the time and the open count.
+            open = fs::read_to_string(&swept).ok().and_then(|line| {
+                let (at, open) = line.strip_suffix('\n')?.split_once(' ')?;
+                (at.parse() == Ok(now)).then(|| open.parse().ok())?
+            });
+            open.is_some()
+        });
+        open.unwrap()
+    }
+
+    /// Waits until the host has let go of every stream, moving the clock on
+    /// a millisecond at a time to see each sweep's count.
+    fn until_let_go(&self) {
+        time::until("the host lets go of its streams", || {
+            self.advance(Duration::from_millis(1)) == 0
+        });
+    }
+}
+
 /// A request of `method` to the host's /mcp in its current session, with
 /// `headers`, `body` and the test's token; the connection, left open.
 fn send(host: &Host, method: &str, headers: &str, body: &str) -> TcpStream {
@@ -435,7 +502,12 @@ fn notify(host: &Host) -> u16 {
 /// A host with [`SHORT_SESSIONS`], one memory stored, and the store's write
 /// turn held by this test, so the next record waits 3 s.
 fn busy_host() -> (Host, fs::File) {
-    let host = Host::start_with(root(), None, &SHORT_SESSIONS);
+    made_busy(Host::start_with(root(), None, &SHORT_SESSIONS))
+}
+
+/// `host` with one memory stored and the store's write turn held by this
+/// test, so the next record waits for it.
+fn made_busy(host: Host) -> (Host, fs::File) {
     host.rpc(initialize(1));
     let stored = host.rpc(call(2, "record", json!({"category":"build","title":"The quartz lantern build","content":"The quartz lantern build needs the cobalt flag.","scope":"global","user_confirmed":true})));
     assert!(
@@ -460,14 +532,29 @@ fn waiting_record(id: u64) -> String {
 // stream, such as notifications.
 #[test]
 fn a_session_is_closed_once_idle_and_kept_while_it_asks() {
-    let host = Host::start_with(root(), None, &SHORT_SESSIONS);
+    let (host, clock) = SessionClock::host();
     host.rpc(initialize(1));
     for _ in 0..4 {
-        std::thread::sleep(Duration::from_millis(600));
+        clock.advance(WITHIN_IDLE);
         assert_eq!(notify(&host), 202, "closed while it asked");
     }
-    std::thread::sleep(PAST_IDLE);
+    clock.advance(PAST_IDLE);
     assert_eq!(notify(&host), 404);
+}
+
+// On the real clock, with no clock a test sets, an idle session is closed
+// too. Each look is a request, which starts the idle time again, so each
+// waits past the idle bound before it looks.
+#[test]
+fn an_idle_session_is_closed_on_the_real_clock() {
+    let host = Host::start_with(root(), None, &SHORT_SESSIONS);
+    host.rpc(initialize(1));
+    let mut id = 1;
+    time::until("the idle session is closed", || {
+        std::thread::sleep(PAST_IDLE);
+        id += 1;
+        ping(&host, id) == 404
+    });
 }
 
 // A client that closes its session with DELETE has it closed at once.
@@ -485,13 +572,13 @@ fn a_deleted_session_is_closed_at_once() {
 // them does not grow.
 #[test]
 fn every_abandoned_session_is_closed() {
-    let host = Host::start_with(root(), None, &SHORT_SESSIONS);
+    let (host, clock) = SessionClock::host();
     let mut left = Vec::new();
     for id in 1..6 {
         host.rpc(initialize(id));
         left.push(host.session.borrow().clone().unwrap());
     }
-    std::thread::sleep(PAST_IDLE);
+    clock.advance(PAST_IDLE);
     for (id, session) in (10..).zip(left) {
         *host.session.borrow_mut() = Some(session);
         assert_eq!(ping(&host, id), 404);
@@ -499,14 +586,17 @@ fn every_abandoned_session_is_closed() {
 }
 
 // A call whose client dropped the connection keeps no stream open, so its
-// session is closed after the idle bound though the call still runs.
+// session is closed after the idle bound though the call still runs: it
+// waits for the write turn the test holds to the end.
 #[test]
 fn a_session_whose_call_was_dropped_is_closed_after_the_idle_bound() {
-    let (host, _held) = busy_host();
+    let (host, clock) = SessionClock::host();
+    let (host, _held) = made_busy(host);
     let mut posted = send(&host, "POST", "", &waiting_record(3));
     read_until(&mut posted, "id: ");
     drop(posted);
-    std::thread::sleep(PAST_IDLE);
+    clock.until_let_go();
+    clock.advance(PAST_IDLE);
     assert_eq!(ping(&host, 4), 404);
 }
 
@@ -515,7 +605,8 @@ fn a_session_whose_call_was_dropped_is_closed_after_the_idle_bound() {
 // it is dropped the idle time starts.
 #[test]
 fn a_resumed_stream_keeps_its_session_until_it_is_dropped() {
-    let (host, _held) = busy_host();
+    let (host, clock) = SessionClock::host();
+    let (host, held) = made_busy(host);
     let mut posted = send(&host, "POST", "", &waiting_record(3));
     let primed = read_until(&mut posted, "\n\n");
     let event = primed
@@ -526,14 +617,19 @@ fn a_resumed_stream_keeps_its_session_until_it_is_dropped() {
         .to_owned();
     drop(posted);
     let mut resumed = send(&host, "GET", &format!("Last-Event-ID: {event}\r\n"), "");
-    let answered = read_until(&mut resumed, "kept its write turn on the store for");
+    // The host counts the stream before it sends the stream's headers.
+    read_until(&mut resumed, "\r\n\r\n");
+    clock.advance(PAST_IDLE);
+    drop(held);
+    let answered = read_until(&mut resumed, "\\\"stored\\\":true");
     assert!(answered.contains("\"id\":3"), "{answered}");
     drop(resumed);
+    clock.until_let_go();
     // The idle time counts from the drop, not from the session's last
-    // request, which was over 3 s ago.
-    std::thread::sleep(Duration::from_millis(500));
+    // request, which was past the idle bound before it.
+    clock.advance(WITHIN_IDLE);
     assert_eq!(notify(&host), 202, "closed as the stream was dropped");
-    std::thread::sleep(PAST_IDLE);
+    clock.advance(PAST_IDLE);
     assert_eq!(ping(&host, 4), 404);
 }
 
