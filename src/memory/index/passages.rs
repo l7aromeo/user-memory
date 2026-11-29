@@ -335,7 +335,7 @@ pub(crate) const WINDOWS_RESERVED: [char; 6] = ['<', '>', '"', '|', '?', '*'];
 /// whichever separator it writes (#323). Any other word stays as written: a
 /// pattern holding a character no file name holds (`a\|b`), escapes alone
 /// (`\n`, `\r\n`), or a word that is no path once written with `/`.
-fn separated(word: &str) -> Cow<'_, str> {
+pub(in crate::memory) fn separated(word: &str) -> Cow<'_, str> {
     // Escapes alone (`\n`, `\r\n`, `\\`): one character after each `\`.
     let escape = word.starts_with('\\')
         && word
