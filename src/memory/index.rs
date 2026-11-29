@@ -247,11 +247,14 @@ impl<'a> From<&'a Memory> for Text<'a> {
     }
 }
 
-/// The rows a memory is indexed and ranked in. Slot 0 holds the category,
-/// title, type, reason and evidence, which say what the whole memory is
-/// about, so they count for each passage; then a row for each passage of
-/// the content and one for a non-empty context. A passage row holds only
-/// the stems and anchors slot 0 does not, which count the same either way.
+/// The rows a memory is indexed and ranked in. Slot 0 holds the stems of
+/// the category, title, type, reason and evidence, which count for each
+/// passage, and the anchors of the title alone: the reason and the
+/// evidence say why the memory holds and how it was learned, not which
+/// steps it is about, so a path named only there anchors no step. Then a
+/// row for each passage of the content and one for a non-empty context. A
+/// passage row holds only the stems and anchors slot 0 does not, which
+/// count the same either way.
 pub(in crate::memory) fn rows(stems: &mut Stems, text: Text) -> Vec<Row> {
     let labels = category_group(text.category).join(" ");
     let whole = format!("{} {}", text.reason, text.evidence);
@@ -266,10 +269,7 @@ pub(in crate::memory) fn rows(stems: &mut Stems, text: Text) -> Vec<Row> {
             held.entry(stems.of(word).to_owned()).or_insert(field);
         }
     }
-    let anchored: BTreeSet<String> = [text.title, text.reason, text.evidence]
-        .into_iter()
-        .flat_map(passages::anchors)
-        .collect();
+    let anchored = passages::anchors(text.title);
     let content = passages::split(text.content)
         .into_iter()
         .zip(1..)
@@ -914,9 +914,9 @@ mod tests {
     use super::*;
 
     // Slot 0 holds each word of the category, title, type, reason and
-    // evidence at the strongest field holding it; a passage holds only the
-    // words and anchors slot 0 does not, and the context is its own
-    // passage in the last slot.
+    // evidence at the strongest field holding it, and the title's anchors;
+    // a passage holds only the words and anchors slot 0 does not, and the
+    // context is its own passage in the last slot.
     #[test]
     fn a_memorys_rows_keep_each_word_once_at_its_strongest_field() {
         let mut stems = Stems::new();
@@ -925,11 +925,11 @@ mod tests {
             Text {
                 memory_type: "preference",
                 category: "coding",
-                title: "Releases need notes",
+                title: "Releases need notes in `release.toml`",
                 content: "Write release notes in `CHANGELOG.md` for each tag",
                 context: "When tagging",
                 reason: "Users read `CHANGELOG.md` first",
-                evidence: "",
+                evidence: "A scan of notes/drafts/ found none",
             },
         );
         let slots: Vec<i64> = rows.iter().map(|row| row.slot).collect();
@@ -946,11 +946,15 @@ mod tests {
         assert_eq!(field(0, "releas"), Some(Field::Title));
         assert_eq!(field(0, "prefer"), Some(Field::Type));
         assert_eq!(field(0, "user"), Some(Field::Body));
+        assert_eq!(field(0, "draft"), Some(Field::Body));
         assert_eq!(field(1, "write"), Some(Field::Body));
         assert_eq!(field(1, "releas"), None, "slot 0 holds it");
         assert_eq!(field(2, "tag"), Some(Field::Body));
-        assert_eq!(rows[0].anchors, ["changelog.md"]);
-        assert!(rows[1].anchors.is_empty(), "slot 0 holds it");
+        // The reason's `CHANGELOG.md` and the evidence's folder say why and
+        // how, not what the memory is about: their words count, as stems,
+        // but anchor nothing.
+        assert_eq!(rows[0].anchors, ["release.toml"]);
+        assert_eq!(rows[1].anchors, ["changelog.md"]);
         assert_eq!(rows[1].place, 0..50);
         assert_eq!(rows[2].place, 0..12);
     }

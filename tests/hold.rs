@@ -477,6 +477,80 @@ fn nothing_holds_on_words_a_near_miss_an_unnamed_command_or_a_program_name_alone
     }
 }
 
+// A memory's reason and evidence say why it holds and how it was learned,
+// not which steps it is about: a folder named only there anchors no step
+// under it, while one named in the context still does (#306).
+#[test]
+fn a_folder_named_only_in_a_memorys_reason_or_evidence_anchors_no_step() {
+    const FOLDERS: &str = "a scan looked in notes/drafts/ and worktrees/acme/ and found no copy";
+    let steps = [
+        "cd worktrees/acme/a && bunx tsc --noEmit -p tsconfig.json",
+        "cat > notes/drafts/release-4.3.4/msg.txt <<'EOF'\nRelease 4.3.4\nEOF",
+        "bun run deploy --env-file=<clone>/.env",
+    ];
+    let mut seen = Vec::new();
+    for (folders, extra) in [
+        ("none", &[][..]),
+        (
+            "evidence",
+            &["--source", "observed", "--evidence", FOLDERS][..],
+        ),
+        ("reason", &["--reason", FOLDERS][..]),
+        (
+            "context",
+            &["--context", "Applies to notes/drafts/ and worktrees/acme/."][..],
+        ),
+    ] {
+        let home = Home::new();
+        let key = home.record_with(
+            "fact",
+            "acme deploy key: only the release machine loads it",
+            "Laptops never load the deploy key. The release script scans drafts and worktrees for it before each deploy and loads it with `bun run deploy --env-file=<clone>/.env`.",
+            extra,
+        );
+        // Their words still count for search: only they hold `notes`.
+        if matches!(folders, "evidence" | "reason") {
+            let out = home.command(&["search", "notes/"]).output().unwrap();
+            assert!(
+                String::from_utf8_lossy(&out.stdout).contains(&key),
+                "{folders}: {out:?}"
+            );
+        }
+        for (n, step) in steps.iter().enumerate() {
+            let session = format!("s{n}");
+            home.start(&session);
+            let verdict = if home
+                .before(&session, None, step)
+                .is_some_and(|reason| reason.contains(short(&key)))
+            {
+                "held"
+            } else if home.after(&session, None, step).contains(short(&key)) {
+                "pushed"
+            } else {
+                "nothing"
+            };
+            seen.push((folders, n, verdict));
+        }
+    }
+    let expected = [
+        ("none", ["nothing", "nothing", "held"]),
+        ("evidence", ["nothing", "nothing", "held"]),
+        ("reason", ["nothing", "nothing", "held"]),
+        // The context says where the memory applies.
+        ("context", ["held", "pushed", "held"]),
+    ];
+    let expected: Vec<_> = expected
+        .iter()
+        .flat_map(|(folders, verdicts)| {
+            verdicts
+                .iter()
+                .enumerate()
+                .map(move |(n, verdict)| (*folders, n, *verdict))
+        })
+        .collect();
+    assert_eq!(seen, expected);
+}
+
 // A note naming the command it is about holds that command however many
 // other notes name it too: the share counts each term's rarity on both
 // sides, so eight holders of `git commit` lower none of them (#302).

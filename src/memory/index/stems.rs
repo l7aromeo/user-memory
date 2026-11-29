@@ -102,7 +102,7 @@ pub(in crate::memory) const STEMMER: &str = "rust-stemmers 1.2.0";
 /// Bumped whenever how words are found changes in a way the rest of
 /// [`stamp`] does not show: the tokenizer, the fields, the rows and
 /// passages (`index::rows`) or the encoding.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 /// Everything the stored stems depend on. The keyword index records the
 /// stamp it was built with, and search reads the index only while it

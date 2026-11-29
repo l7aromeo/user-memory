@@ -145,7 +145,8 @@ topic as `topic`, or `query`.
   text), and by how rare it is among the candidates, so a word most memories
   share adds little. A word written as an anchor (a code span, a path such
   as `build.rs`, an identifier such as `parse_entry`, or a command with its
-  subcommand such as `git stash`) and asked for as written counts again.
+  subcommand such as `git stash`) in the title, the text or the context,
+  and asked for as written, counts again.
   The text is read in [passages](memory-model.md#passages): a memory scores
   its category, title, type, reason and evidence plus its best passage, so
   a long memory doesn't outrank a short one by matching in several places.
