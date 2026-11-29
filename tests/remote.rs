@@ -50,12 +50,20 @@ impl RunCopied for Command {
     }
 }
 
+/// What a test is told when it stops or restarts a host on a port the
+/// system picked.
+const STOPPED_ON_PORT_ZERO: &str = "a host a test stops starts with Host::stoppable or Host::stoppable_with: \
+     the port it lets go of can go to another test's server (#244)";
+
 const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 struct Host {
     root: TempDir,
     child: Child,
     address: String,
     session: RefCell<Option<String>>,
+    /// Whether the host listens on a port [`port::closed_port`] reserved,
+    /// which a test may stop it on and start it again: see [`Host::start_with`].
+    stoppable: bool,
 }
 
 struct ChildGuard(Child);
@@ -76,21 +84,64 @@ impl Host {
     fn start_as(root: TempDir, version: Option<&str>) -> Self {
         Self::start_with(root, version, &[])
     }
-    /// [`Host::start_as`], with `env` added. It listens on a test port, so
-    /// once killed its address goes to no other test until a restart.
+    /// [`Host::start_as`], with `env` added. It listens on a port the
+    /// system picks as it binds, read from its "Listening:" line, so no
+    /// other program can take the port between a choice and the bind. Such
+    /// a port is in the system's ephemeral range, which another test's
+    /// port-0 bind may be given once the host lets it go (#244), so a test
+    /// that stops its host and calls it again starts it with
+    /// [`Host::stoppable_with`]; [`Host::kill`] and the restarts check that.
     fn start_with(root: TempDir, version: Option<&str>, env: &[(&str, &str)]) -> Self {
+        Self::start_on(root, "127.0.0.1:0", version, env, false)
+    }
+    /// [`Host::stoppable_with`], as this release with no settings added.
+    fn stoppable(root: TempDir) -> Self {
+        Self::stoppable_with(root, None, &[])
+    }
+    /// [`Host::start_with`], on a port [`port::closed_port`] reserves below
+    /// the ephemeral range, so a test may stop the host and start it again
+    /// on the same address, which no other test's server can take meanwhile:
+    /// a port-0 bind is only ever given an ephemeral port.
+    fn stoppable_with(root: TempDir, version: Option<&str>, env: &[(&str, &str)]) -> Self {
+        let listen = format!("127.0.0.1:{}", port::closed_port());
+        Self::start_on(root, &listen, version, env, true)
+    }
+    fn start_on(
+        root: TempDir,
+        listen: &str,
+        version: Option<&str>,
+        env: &[(&str, &str)],
+        stoppable: bool,
+    ) -> Self {
+        let (child, address) = Self::spawn(root.path(), listen, version, env);
+        Self {
+            root,
+            child,
+            address,
+            session: RefCell::new(None),
+            stoppable,
+        }
+    }
+    /// Starts `user-memory host` on `listen` for the store in `root`, as
+    /// the debug build of `version` when given, with `env` added; it and
+    /// the address it says it listens on.
+    fn spawn(
+        root: &Path,
+        listen: &str,
+        version: Option<&str>,
+        env: &[(&str, &str)],
+    ) -> (Child, String) {
         let mut command = Command::new(env!("CARGO_BIN_EXE_user-memory"));
         if let Some(version) = version {
             command.env("USER_MEMORY_TEST_VERSION", version);
         }
-        command.envs(env.iter().copied());
-        let listen = format!("127.0.0.1:{}", port::closed_port());
         let mut child = command
-            .args(["host", "--listen", &listen, "--db"])
-            .arg(root.path().join("shared.sqlite3"))
+            .envs(env.iter().copied())
+            .args(["host", "--listen", listen, "--db"])
+            .arg(root.join("shared.sqlite3"))
             .arg("--token-file")
-            .arg(root.path().join("token"))
-            .sandboxed(root.path())
+            .arg(root.join("token"))
+            .sandboxed(root)
             .env_remove("USER_MEMORY_DB")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -100,26 +151,25 @@ impl Host {
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut line)
             .unwrap();
-        if !line.starts_with("Listening: http://") {
-            let output = child.wait_with_output().unwrap();
-            panic!(
-                "Host did not start: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-        let address = line
+        let Some(address) = line
             .trim()
             .strip_prefix("Listening: http://")
-            .unwrap()
-            .strip_suffix("/mcp")
-            .unwrap()
-            .to_owned();
-        Self {
-            root,
-            child,
-            address,
-            session: RefCell::new(None),
-        }
+            .and_then(|address| address.strip_suffix("/mcp"))
+        else {
+            let output = child.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&output.stderr);
+            panic!(
+                "Host did not start on {listen}: {said}{}",
+                port::holder_if_in_use(listen, &said)
+            );
+        };
+        (child, address.to_owned())
+    }
+    /// Stops the host, which [`Host::stoppable_with`] started.
+    fn kill(&mut self) {
+        assert!(self.stoppable, "{STOPPED_ON_PORT_ZERO}");
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
     }
     fn request(&self, token: Option<&str>, message: Value) -> (u16, Vec<u8>) {
         let mut socket = TcpStream::connect(&self.address).unwrap();
@@ -182,51 +232,16 @@ impl Host {
     }
     /// Restarts the host on its address with `env` added.
     fn restart_with(&mut self, env: &[(&str, &str)]) {
+        assert!(self.stoppable, "{STOPPED_ON_PORT_ZERO}");
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_user-memory"))
-            .args(["host", "--listen", &self.address, "--db"])
-            .arg(self.root.path().join("shared.sqlite3"))
-            .arg("--token-file")
-            .arg(self.root.path().join("token"))
-            .sandboxed(self.root.path())
-            .envs(env.iter().copied())
-            .env_remove("USER_MEMORY_DB")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert!(line.starts_with("Listening: http://"), "{line}");
-        self.child = child;
+        self.child = Self::spawn(self.root.path(), &self.address, None, env).0;
     }
     /// Restarts the host on its address, as the debug build of `version`
     /// when given: a server upgraded while down.
     fn restart_as(&mut self, version: Option<&str>) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_user-memory"));
-        if let Some(version) = version {
-            command.env("USER_MEMORY_TEST_VERSION", version);
-        }
-        let mut child = command
-            .args(["host", "--listen", &self.address, "--db"])
-            .arg(self.root.path().join("shared.sqlite3"))
-            .arg("--token-file")
-            .arg(self.root.path().join("token"))
-            .sandboxed(self.root.path())
-            .env_remove("USER_MEMORY_DB")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        assert!(line.starts_with("Listening: http://"), "{line}");
-        self.child = child;
+        assert!(self.stoppable, "{STOPPED_ON_PORT_ZERO}");
+        self.child = Self::spawn(self.root.path(), &self.address, version, &[]).0;
     }
     fn rpc(&self, message: Value) -> Value {
         let (status, body) = self.request(Some(TOKEN), message);
@@ -823,7 +838,7 @@ fn connector_forwards_initialization_and_tools_without_a_local_database() {
 
 #[test]
 fn connector_answers_a_tool_call_when_the_host_stops() {
-    let mut host = Host::start(root());
+    let mut host = Host::stoppable(root());
     let client = tempdir().unwrap();
     let client_token = client.path().join("token");
     fs::write(&client_token, TOKEN).unwrap();
@@ -845,8 +860,7 @@ fn connector_answers_a_tool_call_when_the_host_stops() {
     )
     .unwrap();
     input.flush().unwrap();
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    host.kill();
     writeln!(input, "{}", call(2, "index", json!({}))).unwrap();
     input.flush().unwrap();
     let value = reply_to(&output, "index after the host stopped", Some(&errors));
@@ -876,8 +890,7 @@ fn connector_answers_a_tool_call_when_the_host_stops() {
     let recovered = reply_to(&output, "index after the host restarted", Some(&errors));
     assert_eq!(recovered["id"], 4);
     assert_ne!(recovered["result"]["isError"], true);
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    host.kill();
     fs::write(host.root.path().join("token"), "f".repeat(64)).unwrap();
     host.restart();
     writeln!(input, "{}", call(5, "index", json!({}))).unwrap();
@@ -989,7 +1002,7 @@ fn a_write_through_the_bridge_names_the_app_on_the_shared_server() {
 // recover from a failed call.
 #[test]
 fn connector_keeps_working_across_a_restart_between_calls() {
-    let mut host = Host::start(root());
+    let mut host = Host::stoppable(root());
     let client = tempdir().unwrap();
     let client_token = client.path().join("token");
     fs::write(&client_token, TOKEN).unwrap();
@@ -1015,8 +1028,7 @@ fn connector_keeps_working_across_a_restart_between_calls() {
     let before = reply_to(&output, "index before the restart", Some(&errors));
     assert_eq!(before["id"], 2);
     assert_ne!(before["result"]["isError"], true, "{before}");
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    host.kill();
     host.restart();
     writeln!(input, "{}", call(3, "index", json!({}))).unwrap();
     input.flush().unwrap();
@@ -3316,7 +3328,7 @@ fn a_server_before_history_still_serves_what_needs_no_newer_release() {
 #[test]
 fn the_bridge_refuses_history_from_a_server_before_history_until_it_is_upgraded() {
     for on_2026_protocol in [false, true] {
-        let mut host = Host::start_as(root(), Some(BEFORE_HISTORY));
+        let mut host = Host::stoppable_with(root(), Some(BEFORE_HISTORY), &[]);
         let home = tempdir().unwrap();
         let url = format!("http://{}/mcp", host.address);
         let id = corrected_memory(&host, home.path(), Some(HISTORY_SINCE));
@@ -3385,8 +3397,7 @@ fn the_bridge_refuses_history_from_a_server_before_history_until_it_is_upgraded(
             dropped["result"]["isError"], true,
             "{on_2026_protocol}: {dropped}"
         );
-        host.child.kill().unwrap();
-        host.child.wait().unwrap();
+        host.kill();
         host.restart_as(Some(HISTORY_SINCE));
         let upgraded = app.ask(&wrap(call(
             6,
@@ -3547,7 +3558,7 @@ fn on_2026(mut message: Value) -> Value {
 /// restarts, as one that did.
 #[test]
 fn a_2026_session_without_discover_reconnects_after_an_outage() {
-    let mut host = Host::start(root());
+    let mut host = Host::stoppable(root());
     let home = tempdir().unwrap();
     let token = home.path().join("token");
     fs::write(&token, TOKEN).unwrap();
@@ -3559,8 +3570,7 @@ fn a_2026_session_without_discover_reconnects_after_an_outage() {
     assert!(tools.get("result").is_some(), "{tools}");
     let before = app.ask(&on_2026(call(2, "index", json!({}))));
     assert_ne!(before["result"]["isError"], true, "{before}");
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    host.kill();
     let failed = app.ask(&on_2026(call(3, "index", json!({}))));
     assert_eq!(texts(&failed), [unanswered(&url)]);
     host.restart();
@@ -3590,7 +3600,7 @@ fn a_2026_session_without_discover_reconnects_after_an_outage() {
 fn a_2026_session_is_told_on_its_stream_when_a_reconnect_changes_the_tools() {
     // A debug build reporting a test version lists one more tool.
     for (upgraded, told) in [(None, 0), (Some("9.9.9"), 1)] {
-        let mut host = Host::start(root());
+        let mut host = Host::stoppable(root());
         let home = tempdir().unwrap();
         let token = home.path().join("token");
         fs::write(&token, TOKEN).unwrap();
@@ -3609,8 +3619,7 @@ fn a_2026_session_is_told_on_its_stream_when_a_reconnect_changes_the_tools() {
         assert!(tools.get("result").is_some(), "{tools}");
         let before = app.ask(&on_2026(call(3, "index", json!({}))));
         assert_ne!(before["result"]["isError"], true, "{before}");
-        host.child.kill().unwrap();
-        host.child.wait().unwrap();
+        host.kill();
         let failed = app.ask(&on_2026(call(4, "index", json!({}))));
         assert_eq!(texts(&failed), [unanswered(&url)]);
         host.restart_as(upgraded);
@@ -3820,9 +3829,8 @@ fn a_session_started_in_an_outage_gets_its_tools_and_recovers() {
 /// nothing changed, so the app is told nothing.
 #[test]
 fn a_session_started_in_an_outage_of_its_own_build_is_told_no_change() {
-    let mut host = Host::start(root());
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    let mut host = Host::stoppable(root());
+    host.kill();
     let home = tempdir().unwrap();
     let token = home.path().join("token");
     fs::write(&token, TOKEN).unwrap();
@@ -4193,15 +4201,14 @@ fn a_later_page_is_not_taken_for_the_tool_list() {
 // first prompt the server answers, once.
 #[test]
 fn a_session_started_while_its_server_was_down_gets_the_index_when_it_is_back() {
-    let mut host = Host::start(root());
+    let mut host = Host::stoppable(root());
     host.rpc(initialize(1));
     host.rpc(call(
         2,
         "record",
         json!({"category":"workflow","context":"Reviewing","title":"Prefer small pull requests","content":"Prefer small pull requests","reason":"Easier review","scope":"global","user_confirmed":true}),
     ));
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    host.kill();
     let home = tempdir().unwrap();
     let url = format!("http://{}/mcp", host.address);
     let token = host.root.path().join("token");
@@ -5263,7 +5270,7 @@ fn a_write_through_one_connector_reaches_another_sessions_next_prompt() {
 #[test]
 fn a_server_without_positions_is_asked_only_for_its_version_until_it_changes() {
     // 300 ms polls: one a quiet interval of 3.6 s, as no hook runs.
-    let mut host = Host::start_with(
+    let mut host = Host::stoppable_with(
         root(),
         Some("0.9.3"),
         &[("USER_MEMORY_TEST_NO_POSITIONS", "1")],
@@ -5301,8 +5308,7 @@ fn a_server_without_positions_is_asked_only_for_its_version_until_it_changes() {
     time::until("every session the connector opened ended", || {
         sessions(None) == sessions(Some("DELETE"))
     });
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    host.kill();
     host.restart_as(Some("0.10.0"));
     machine.marker();
     // The upgraded server's positions come at each poll, and the session
@@ -5644,7 +5650,7 @@ fn a_base_that_misses_session_start_s_limit_is_not_asked_for_at_every_prompt() {
 #[test]
 fn a_delivery_file_cut_short_leaves_the_client_s_files_as_they_were() {
     let poll = std::time::Duration::from_millis(300);
-    let mut host = Host::start_with(
+    let mut host = Host::stoppable_with(
         root(),
         None,
         &[
@@ -6685,7 +6691,7 @@ fn doctor_names_a_proxy_that_keeps_the_titles_route_from_the_client() {
 #[test]
 fn a_server_that_stops_serving_the_delivery_index_leaves_the_client_no_files() {
     let poll = std::time::Duration::from_millis(300);
-    let mut host = Host::start(root());
+    let mut host = Host::stoppable(root());
     record_tool(&host, 1, "quokka-deploy", "chat/deploy");
     let machine = Machine {
         home: tempdir().unwrap(),
@@ -6767,9 +6773,8 @@ fn child_takes_a_port_where_a_killed_host_was() {
 // below the range those come from.
 #[test]
 fn a_killed_hosts_port_goes_to_no_other_test() {
-    let mut host = Host::start(root());
-    host.child.kill().unwrap();
-    host.child.wait().unwrap();
+    let mut host = Host::stoppable(root());
+    host.kill();
     let killed: u16 = host.address.rsplit(':').next().unwrap().parse().unwrap();
     let ephemeral = port::ephemeral_range();
     assert!(
