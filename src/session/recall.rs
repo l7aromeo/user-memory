@@ -78,7 +78,7 @@ pub(super) const NAMED: i64 = -2;
 /// [`SCHEMA`] takes the next number free on `main` when it lands; a branch
 /// still open takes the next after whichever lands before it, at its
 /// rebase, and adds its layout's entry to the upgrade test.
-const VERSION: i64 = 5;
+const VERSION: i64 = 6;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS contexts(
@@ -180,6 +180,12 @@ CREATE TABLE IF NOT EXISTS outcome(
     overridden INTEGER NOT NULL,
     seq INTEGER NOT NULL,
     PRIMARY KEY(agent, memory)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS worked_roots(
+    root TEXT PRIMARY KEY,
+    project TEXT,
+    seq INTEGER NOT NULL,
+    stepped INTEGER NOT NULL
 ) WITHOUT ROWID;
 ";
 
@@ -948,6 +954,90 @@ impl State {
         )?;
         Ok(())
     }
+}
+
+/// The checkouts a session's steps worked in (#326): each one's top
+/// folder, in the order a step first named it, and its project once the
+/// next prompt resolved it (`worked_roots`). A tool hook only finds the top
+/// folder, by files; resolving the project runs git, so it waits for the
+/// prompt, session start or a subagent's start, which join the projects.
+/// The checkout of the session's own folder is kept beside them, resolved,
+/// so a tool hook places the paths in it; it joins nothing until a step
+/// works in it (`stepped`).
+impl State {
+    /// Keeps the checkouts whose top folders are `roots`, after those kept
+    /// before; one kept already keeps its place.
+    pub(super) fn work_in(&mut self, roots: &[String]) -> Result<()> {
+        if roots.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.transaction()?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT INTO worked_roots(root, project, seq, stepped) \
+                 VALUES (?1, NULL, (SELECT COALESCE(MAX(seq), 0) + 1 FROM worked_roots), 1) \
+                 ON CONFLICT(root) DO UPDATE SET stepped = 1",
+            )?;
+            for root in roots {
+                insert.execute([root])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Keeps the checkout at `root` of the session's own folder, with its
+    /// `project`, which joins nothing until a step works in it.
+    pub(super) fn keep_own_root(&mut self, root: &str, project: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO worked_roots(root, project, seq, stepped) \
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(seq), 0) + 1 FROM worked_roots), 0) \
+             ON CONFLICT(root) DO UPDATE SET project = ?2",
+            params![root, project],
+        )?;
+        Ok(())
+    }
+
+    /// The checkouts kept, first named first, each with its project
+    /// (`None` until resolved, `Some("")` for a checkout with none) and
+    /// whether a step worked in it.
+    pub(super) fn worked_roots(&self) -> Result<Vec<WorkedRoot>> {
+        let mut query = self
+            .conn
+            .prepare("SELECT root, project, stepped FROM worked_roots ORDER BY seq")?;
+        let rows = query
+            .query_map([], |r| {
+                Ok(WorkedRoot {
+                    root: r.get(0)?,
+                    project: r.get(1)?,
+                    stepped: r.get(2)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// Keeps the project resolved for the checkout at `root`, empty for one
+    /// with none.
+    pub(super) fn resolve_root(&mut self, root: &str, project: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE worked_roots SET project = ?2 WHERE root = ?1",
+            params![root, project],
+        )?;
+        Ok(())
+    }
+}
+
+/// A checkout the session's state keeps ([`State::worked_roots`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WorkedRoot {
+    /// Its top folder.
+    pub(super) root: String,
+    /// Its project: `None` until resolved, empty for none.
+    pub(super) project: Option<String>,
+    /// Whether a step worked in it, rather than only being the session's
+    /// own folder's.
+    pub(super) stepped: bool,
 }
 
 /// What the tag check (#121) keeps of a session's checkouts: per working
@@ -2334,6 +2424,120 @@ CREATE TABLE tag_flags(
          INSERT INTO pushed VALUES ('e0000001', 0, 1);
          INSERT INTO meta VALUES ('origin', 'claude:session/s1');
          INSERT INTO tag_flags VALUES ('checked');",
+        ),
+        (
+            5,
+            "CREATE TABLE contexts(
+    agent TEXT PRIMARY KEY,
+    epoch INTEGER NOT NULL,
+    actions INTEGER NOT NULL,
+    chars INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE window(
+    agent TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    failed INTEGER NOT NULL,
+    stems TEXT NOT NULL,
+    anchors TEXT NOT NULL,
+    PRIMARY KEY(agent, seq)
+) WITHOUT ROWID;
+CREATE TABLE spawns(
+    seq INTEGER PRIMARY KEY,
+    key TEXT NOT NULL,
+    stems TEXT NOT NULL,
+    anchors TEXT NOT NULL,
+    claimed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE shown(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    passage INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory, passage)
+) WITHOUT ROWID;
+CREATE TABLE held(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    passage INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    shown INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory, passage)
+) WITHOUT ROWID;
+CREATE TABLE worked(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    recorded INTEGER NOT NULL DEFAULT 0,
+    found INTEGER NOT NULL DEFAULT 0,
+    shown INTEGER NOT NULL DEFAULT 0,
+    held INTEGER NOT NULL DEFAULT 0,
+    at INTEGER NOT NULL,
+    epoch INTEGER NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0,
+    changed INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory)
+) WITHOUT ROWID;
+CREATE TABLE pushed(
+    memory TEXT NOT NULL,
+    passage INTEGER NOT NULL,
+    times INTEGER NOT NULL,
+    PRIMARY KEY(memory, passage)
+) WITHOUT ROWID;
+CREATE TABLE meta(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_folders(
+    folder TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    common TEXT NOT NULL,
+    root TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_pending(
+    memory TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    project TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_stamps(
+    common TEXT NOT NULL,
+    path TEXT NOT NULL,
+    stamp TEXT NOT NULL,
+    PRIMARY KEY(common, path)
+) WITHOUT ROWID;
+CREATE TABLE tag_ends(
+    memory TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    head TEXT NOT NULL,
+    project TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_flags(
+    flag TEXT PRIMARY KEY
+) WITHOUT ROWID;
+CREATE TABLE pending_hold(
+    agent TEXT PRIMARY KEY,
+    call TEXT NOT NULL,
+    command TEXT NOT NULL,
+    memories TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE outcome(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    overridden INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory)
+) WITHOUT ROWID;
+         INSERT INTO contexts VALUES ('main', 0, 3, 0);
+         INSERT INTO window VALUES ('main', 1, 'command', 0, 'cargo', 'cargo build');
+         INSERT INTO spawns(key, stems, anchors) VALUES ('k', 'cargo', 'cargo build');
+         INSERT INTO shown VALUES ('main', 'e0000001', 0, 3);
+         INSERT INTO held VALUES ('main', 'e0000003', 0, 2, 0);
+         INSERT INTO worked(agent, memory, read, at, epoch, changed)
+             VALUES ('main', 'e0000005', 1, 2, 0, 2);
+         INSERT INTO pushed VALUES ('e0000001', 0, 1);
+         INSERT INTO meta VALUES ('origin', 'claude:session/s1');
+         INSERT INTO tag_flags VALUES ('checked');
+         INSERT INTO outcome VALUES ('main', 'e0000003', 1, 1);",
         ),
     ];
 

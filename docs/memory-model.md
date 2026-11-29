@@ -265,7 +265,14 @@ A memory may name the steps it is needed at: `record` and `update` take
   placeholder (`<name>` or `$VAR`) stands for one word, or one path
   component inside a path.
 - **A path** is a file, or a folder ending in `/` for everything under it,
-  relative to the repository root.
+  relative to the repository root. A project memory's path holds only in a
+  checkout of its own project, and a global memory's in any repository;
+  outside every repository no path holds. Each path a step touches is read
+  from the folder its command runs in, after a `cd` or `git -C`, and from
+  the top of the checkout it is in. A repository the session's steps reach
+  only gets its project at the next prompt
+  ([projects](projects.md#repositories-a-session-works-in)): until then
+  only global memories' paths hold in it.
 
 The recording agent fills them from what the memory is about, and leaves
 them empty for a memory needed at no particular step. A memory with

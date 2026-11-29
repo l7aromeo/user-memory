@@ -115,7 +115,8 @@ pub async fn subagent_rules(
         .or_else(|| std::env::current_dir().ok())?;
     // The global rules are the instruction files'; only the rules part is
     // printed, so only the rules are asked for, without an index.
-    let looking = Looking::new(folder, origin);
+    let snapshot = payload.and_then(|payload| super::session_file(client, payload));
+    let looking = Looking::new(folder, origin).worked(snapshot.as_deref());
     let (_, text) = index(&looking, Some(client), context_limit, true, 0, true)
         .await
         .ok()?;

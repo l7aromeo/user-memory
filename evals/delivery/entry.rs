@@ -41,6 +41,7 @@ use clap::{Parser, Subcommand};
 use memory::{
     delivery::{self, DeliveryIndex, View},
     matcher::{self, Action, Kind, Matched, Tuning, Window},
+    target,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
@@ -241,10 +242,16 @@ fn run(cli: Cli) -> Result<(), String> {
                 let mut window = Window::with(tuning.tuning());
                 for (i, input) in task.actions.iter().enumerate() {
                     // As a tool hook adds a step: its paths placed in the
-                    // scope, from the folder the session runs in.
+                    // scope's checkout. The bench's world has no checkouts:
+                    // a scope of one project is the one its session runs
+                    // in, and with several, a path's project is not known.
                     let action = action(input)?;
                     let mut terms = matcher::terms_of(&action);
-                    terms.in_scope(&projects);
+                    if let [project] = projects.as_slice() {
+                        for path in &mut terms.step_paths {
+                            path.base = target::Base::Project(project.clone());
+                        }
+                    }
                     for path in &mut terms.step_paths {
                         if !root.is_empty() && path.names.starts_with(&root) {
                             path.names.drain(..root.len());

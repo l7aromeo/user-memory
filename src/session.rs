@@ -10,6 +10,7 @@ mod live;
 mod recall;
 mod restore;
 mod seen;
+mod step_folders;
 mod subagent;
 mod tags;
 mod tools;
@@ -24,7 +25,7 @@ pub use tools::{post_tool_use, pre_tool_use};
 use crate::{db_path, memory, memory::FitUnit, project, setup};
 use anyhow::Context;
 use clap::ValueEnum;
-use live::{LINKED, LISTED, PENDING, THIS_FOLDER};
+use live::{LINKED, LISTED, PENDING, THIS_FOLDER, WORKED_IN};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -379,7 +380,10 @@ pub async fn start(
     }
     // The snapshot, the index and the delivery index all need the session's
     // projects; whichever asks first looks, once.
-    let looking = Looking::new(path, origin.clone());
+    let snapshot_file = client
+        .zip(payload.as_deref())
+        .and_then(|(client, payload)| session_file(client, payload));
+    let looking = Looking::new(path, origin.clone()).worked(snapshot_file.as_deref());
     let snapshot = async {
         let (client, payload) = client.zip(payload.as_deref())?;
         // The session's first snapshot: its first prompt then reports
@@ -451,9 +455,16 @@ pub async fn start(
             None => memory::stopped_holds(&db_path()).unwrap_or_default(),
             Some(_) => stopped.unwrap_or_default(),
         };
+        // A startup empties the state, the checkout of the session's own
+        // folder with it, which the look kept for the tool hooks to place
+        // paths in: kept again, from that look.
+        let own = looking.own_checkout();
         let _ = recall::State::start(&recall::path(&snapshot), source, &whole, until).and_then(
             |mut state| {
                 state.set_stopped(&stopped)?;
+                if let Some((root, key)) = &own {
+                    state.keep_own_root(root, key)?;
+                }
                 match &origin {
                     Some(origin) => state.set_origin(origin),
                     None => Ok(()),
@@ -1238,7 +1249,7 @@ async fn changes(
     let missed = Some(live::missed_path(&path)).filter(|missed| missed.exists());
     // The snapshot and a late index share one look at the session's
     // projects.
-    let looking = Looking::new(checkout.clone(), origin.clone());
+    let looking = Looking::new(checkout.clone(), origin.clone()).worked(Some(&path));
     let late_index = async {
         missed.as_ref()?;
         let index = async {
@@ -1382,8 +1393,10 @@ async fn snapshot(
                 .filter(|p| p.source == live::LINKED)
                 .map(|p| p.key.clone())
                 .collect();
-            let folder = tokio::task::spawn_blocking(move || project::folder(&checkout)).await?;
-            seen(&folder, &linked)
+            let here = checkout.clone();
+            let folder = tokio::task::spawn_blocking(move || project::folder(&here)).await?;
+            let worked = worked_in(looking.state.as_deref(), &checkout, &folder).await;
+            seen(&folder, &linked, &worked)
         }
         None => looking.seen(remote.as_ref()).await?,
     };
@@ -1447,6 +1460,7 @@ async fn snapshot(
         projects: Some(projects),
         changes: reply.since.clone(),
         until: reply.until.clone(),
+        unloaded: seen.unloaded,
     };
     Ok((snapshot, reply))
 }
@@ -1491,6 +1505,9 @@ async fn stamps(
 struct Looking {
     folder: PathBuf,
     origin: Option<String>,
+    /// The session's recall state, which keeps the checkouts its steps
+    /// worked in; none when the payload names no session.
+    state: Option<PathBuf>,
     seen: tokio::sync::OnceCell<Result<Seen, String>>,
 }
 
@@ -1499,17 +1516,44 @@ impl Looking {
         Looking {
             folder,
             origin,
+            state: None,
             seen: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// The same look, which also joins the projects the steps of the
+    /// session whose snapshot is at `snapshot` worked in.
+    fn worked(mut self, snapshot: Option<&Path>) -> Self {
+        self.state = snapshot.map(recall::path);
+        self
+    }
+
+    /// The top folder of the checkout of the session's folder and its
+    /// project, from the look already taken; none before one, or when the
+    /// folder has no project or is in no checkout.
+    fn own_checkout(&self) -> Option<(String, String)> {
+        let seen = self.seen.get()?.as_ref().ok()?;
+        let key = seen
+            .projects
+            .iter()
+            .find(|p| p.source == THIS_FOLDER)?
+            .key
+            .clone();
+        Some((step_folders::own_root(&self.folder)?, key))
     }
 
     /// The session's projects: [`look`], once.
     async fn seen(&self, remote: Option<&crate::remote::Connection>) -> anyhow::Result<Seen> {
         self.seen
             .get_or_init(|| async {
-                look(self.folder.clone(), self.origin.as_deref(), remote)
-                    .await
-                    .map_err(|err| format!("{err:#}"))
+                look(
+                    self.folder.clone(),
+                    self.origin.as_deref(),
+                    self.state.as_deref(),
+                    remote,
+                )
+                .await
+                .map_err(|err| format!("{err:#}"))
             })
             .await
             .clone()
@@ -1559,10 +1603,12 @@ async fn index(
     // Links the store cannot list leave the folder's projects to show.
     let seen = match looking.seen(remote.as_ref()).await {
         Ok(seen) => seen,
-        Err(_) => seen(
-            &tokio::task::spawn_blocking(move || project::folder(&path)).await?,
-            &[],
-        ),
+        Err(_) => {
+            let checkout = path.clone();
+            let folder = tokio::task::spawn_blocking(move || project::folder(&checkout)).await?;
+            let worked = worked_in(looking.state.as_deref(), &path, &folder).await;
+            seen(&folder, &[], &worked)
+        }
     };
     // Only a session with no project at all needs the folder's checkouts
     // named, so it can link one without asking the user for its remote.
@@ -1722,6 +1768,9 @@ struct Seen {
     /// it, which a shortened index lists whole.
     core: Vec<String>,
     notes: Vec<String>,
+    /// Projects the session's steps worked in past [`MAX_WORKED_IN`], not
+    /// joined.
+    unloaded: usize,
 }
 
 impl Seen {
@@ -1736,24 +1785,119 @@ impl Seen {
 async fn look(
     checkout: PathBuf,
     origin: Option<&str>,
+    state: Option<&Path>,
     remote: Option<&crate::remote::Connection>,
 ) -> anyhow::Result<Seen> {
     // Says, in debug builds, that the hook looked, so tests can count its
     // looks: each runs git and reads the store's links.
     #[cfg(debug_assertions)]
     eprintln!("user-memory: looked at the session's projects");
-    let folder = tokio::task::spawn_blocking(move || project::folder(&checkout)).await?;
+    let here = checkout.clone();
+    let folder = tokio::task::spawn_blocking(move || project::folder(&here)).await?;
     let linked = match origin {
         Some(origin) => linked(remote, origin).await?,
         None => Vec::new(),
     };
-    Ok(seen(&folder, &linked))
+    let worked = worked_in(state, &checkout, &folder).await;
+    Ok(seen(&folder, &linked, &worked))
 }
 
-/// The projects of `folder` and of the conversation's `linked` ones, in
-/// load order: the folder's own key and a key waiting for a move to it, the
-/// folders its `.user-memory` lists, then the links.
-fn seen(folder: &project::Folder, linked: &[String]) -> Seen {
+/// The most projects a session joins from the repositories its steps work
+/// in (#326): each one joined costs room in the index and a base build, and
+/// a ninth new repository joins none and pushes none out, since swapping
+/// them would turn the scope over every few steps. Past it they are
+/// counted, with the way to load one: a link.
+const MAX_WORKED_IN: usize = 8;
+
+/// The most a hook spends resolving the checkouts the session's steps
+/// worked in to their projects: git for each, in parallel, 19 ms a checkout
+/// on macOS and several times that on Windows, out of the prompt's 1 s
+/// with room left for the new scope's base. Those it doesn't settle in
+/// time wait for the next hook that looks.
+const WORKED_IN_RESOLVE: Duration = Duration::from_millis(250);
+
+/// The projects of the checkouts the session's steps worked in, from its
+/// recall state at `state`, first worked in first and each once. Checkouts
+/// not resolved yet are resolved here with git, as the session's own
+/// folder is, up to [`MAX_WORKED_IN`] at a time, and the result kept; one
+/// since removed gives none, so its project leaves. The checkout of the
+/// session's own folder `checkout`, whose project `folder` gives, is kept
+/// resolved too, so a tool hook places the paths in it.
+async fn worked_in(state: Option<&Path>, checkout: &Path, folder: &project::Folder) -> Vec<String> {
+    let Some(state) = state.map(Path::to_path_buf) else {
+        return Vec::new();
+    };
+    let deadline = std::time::Instant::now() + hook_time(WORKED_IN_RESOLVE);
+    let opened = state.clone();
+    let own = folder
+        .key
+        .as_ref()
+        .ok()
+        .cloned()
+        .zip(step_folders::own_root(checkout));
+    let roots = tokio::task::spawn_blocking(move || {
+        let mut state = recall::State::open(&opened, deadline)?;
+        if let Some((key, root)) = &own {
+            state.keep_own_root(root, key)?;
+        }
+        state.worked_roots()
+    })
+    .await;
+    let Ok(Ok(mut roots)) = roots else {
+        return Vec::new();
+    };
+    let mut resolving = tokio::task::JoinSet::new();
+    for kept in roots
+        .iter()
+        .filter(|kept| kept.project.is_none())
+        .take(MAX_WORKED_IN)
+    {
+        let root = kept.root.clone();
+        resolving.spawn_blocking(move || {
+            let project = project::project_id(Path::new(&root)).unwrap_or_default();
+            (root, project)
+        });
+    }
+    let mut resolved = Vec::new();
+    while let Ok(Some(Ok(found))) =
+        tokio::time::timeout_at(deadline.into(), resolving.join_next()).await
+    {
+        resolved.push(found);
+    }
+    if !resolved.is_empty() {
+        for (root, project) in &resolved {
+            if let Some(kept) = roots.iter_mut().find(|kept| kept.root == *root) {
+                kept.project = Some(project.clone());
+            }
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            let mut state = recall::State::open(&state, deadline)?;
+            for (root, project) in &resolved {
+                state.resolve_root(root, project)?;
+            }
+            anyhow::Ok(())
+        })
+        .await;
+    }
+    let mut projects: Vec<String> = Vec::new();
+    for kept in roots.into_iter().filter(|kept| kept.stepped) {
+        if let Some(project) = kept.project
+            && !project.is_empty()
+            && !projects.contains(&project)
+            && Path::new(&kept.root).exists()
+        {
+            projects.push(project);
+        }
+    }
+    projects
+}
+
+/// The projects of `folder`, of the conversation's `linked` ones and of the
+/// repositories its steps `worked` in, in load order: the folder's own key
+/// and a key waiting for a move to it, the folders its `.user-memory`
+/// lists, the links, then up to [`MAX_WORKED_IN`] worked in, with the rest
+/// counted.
+fn seen(folder: &project::Folder, linked: &[String], worked: &[String]) -> Seen {
     fn add(projects: &mut Vec<live::Project>, key: &str, source: &str) {
         if projects.iter().all(|p| p.key != key) {
             projects.push(live::Project {
@@ -1802,10 +1946,22 @@ fn seen(folder: &project::Folder, linked: &[String]) -> Seen {
     for key in linked {
         add(&mut projects, key, LINKED);
     }
+    let mut unloaded = 0;
+    for key in worked {
+        if projects.iter().any(|p| p.key == *key) {
+            continue;
+        }
+        if projects.iter().filter(|p| p.source == WORKED_IN).count() < MAX_WORKED_IN {
+            add(&mut projects, key, WORKED_IN);
+        } else {
+            unloaded += 1;
+        }
+    }
     Seen {
         projects,
         core,
         notes,
+        unloaded,
     }
 }
 
@@ -1841,13 +1997,16 @@ fn projects_lines(seen: &Seen, repositories: &Repositories) -> String {
                 None => groups.push((&p.source, vec![&p.key])),
             }
         }
-        let named: Vec<String> = groups
+        let mut named: Vec<String> = groups
             .iter()
             .map(|(source, keys)| match *source {
                 THIS_FOLDER => format!("{} ({THIS_FOLDER})", keys.join(", ")),
                 _ => format!("{source}: {}", keys.join(", ")),
             })
             .collect();
+        if seen.unloaded > 0 {
+            named.push(format!("and {}", live::unloaded_line(seen.unloaded)));
+        }
         format!(
             "Projects: {}. Use them as project for scoped memories.",
             named.join("; ")
@@ -1924,7 +2083,7 @@ fn repositories_here(path: &Path) -> Repositories {
 /// one says where it comes from.
 pub(crate) fn loaded_here(path: &Path) -> (Vec<String>, Vec<String>) {
     let folder = project::folder(path);
-    let seen = seen(&folder, &[]);
+    let seen = seen(&folder, &[], &[]);
     let mut own = Vec::new();
     let mut listed = Vec::new();
     for p in seen.projects {
@@ -2222,6 +2381,7 @@ mod tests {
             stamps: memory::Stamps::new(),
             changes: None,
             until: None,
+            unloaded: 0,
         };
         let deadline = tokio::time::Instant::now() + LIMIT;
         for (prints, delta) in [(true, true), (false, false)] {
@@ -2325,6 +2485,7 @@ mod tests {
             }],
             core: Vec::new(),
             notes: Vec::new(),
+            unloaded: 0,
         };
         let lines = projects_lines(&seen, &Repositories::default());
         let shared = parts_room(CODEX_LIMIT, FitUnit::Utf8Bytes, &lines);
@@ -2384,6 +2545,7 @@ mod tests {
                 projects: seen_projects,
                 core: vec![app.to_owned()],
                 notes: Vec::new(),
+                unloaded: 0,
             };
             let calls = std::cell::Cell::new(0);
             let mut store = async |mut input: Value| -> anyhow::Result<String> {

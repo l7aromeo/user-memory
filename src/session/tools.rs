@@ -12,12 +12,13 @@
 use super::{
     HookClient,
     recall::{self, Call, Offer, State, Step, Use},
+    step_folders,
 };
 use crate::memory::{
     WINDOWS_RESERVED,
     delivery_files::{self, Refreshed},
     hold::{self, HOLD_CHARS, HOLD_READ},
-    matcher::{Action, Kind, Matched, Terms, Window, terms_of, word_spans},
+    matcher::{Action, Kind, Matched, Terms, Window, command_words, terms_of, word_spans},
     push,
 };
 use rusqlite::{Connection, OpenFlags};
@@ -246,6 +247,9 @@ pub fn post_tool_use(client: HookClient, _context_limit: Option<usize>) -> Strin
     // working set read, never what this push reads, and on a slow disk its
     // open of the session state would otherwise leave the push no time.
     session.settle(&payload, tool_deadline(Instant::now()));
+    // So are the checkouts the call worked in (#326), which only the next
+    // prompt reads.
+    session.work_in(&payload, tool_deadline(Instant::now()));
     // The tag check (#121) runs once the push is chosen, on a deadline of
     // its own, so its git and its request to a server never take the
     // push's time. The prompt hook and session start run theirs within
@@ -384,10 +388,21 @@ impl Session {
         );
     }
 
-    /// `terms` with each path a step touches placed in the session's scope
-    /// ([`Terms::in_scope`]).
-    fn placed(&self, mut terms: Terms) -> Terms {
-        terms.in_scope(&self.projects);
+    /// `terms` of the tool call in `payload` with each path it touches
+    /// placed in its checkout (#326): from the folder its segment runs in,
+    /// in the project the session's `state` resolved that checkout to.
+    /// Until the next prompt resolves a checkout, only global memories'
+    /// path targets are on its paths; outside every checkout, none are.
+    fn placed(payload: &Value, state: &State, mut terms: Terms) -> Terms {
+        let roots = state.worked_roots().unwrap_or_default();
+        // The places of the call as given, not of `terms`, whose line is
+        // written from the session's folder, so a path after a `cd` is read
+        // from where its command runs.
+        terms.step_paths = worked(payload)
+            .places
+            .iter()
+            .map(|place| step_folders::step_path(place.as_deref(), &roots))
+            .collect();
         terms
     }
 
@@ -404,8 +419,8 @@ impl Session {
         terms: Terms,
         failed: bool,
     ) -> anyhow::Result<Option<String>> {
-        let terms = self.placed(terms);
         let mut state = State::open(&recall::path(&self.snapshot), self.deadline)?;
+        let terms = Self::placed(payload, &state, terms);
         let agent = payload["agent_id"].as_str().unwrap_or(recall::MAIN);
         let mut window = Window::default();
         for step in state.window(agent)? {
@@ -504,6 +519,22 @@ impl Session {
         Ok((!shown.is_empty()).then(|| push::text(shown.iter().map(|&i| &lines[i]), failed)))
     }
 
+    /// Keeps the checkouts the tool call in `payload` works in, by
+    /// `deadline`, for the next prompt to resolve and join (#326). Errors
+    /// are dropped: a checkout not kept joins at a later step in it, or not
+    /// at all, as before.
+    fn work_in(&self, payload: &[u8], deadline: Instant) {
+        let Ok(payload) = serde_json::from_slice::<Value>(payload) else {
+            return;
+        };
+        let roots = step_folders::checkout_roots(&worked(&payload).folders);
+        if roots.is_empty() {
+            return;
+        }
+        let _ = State::open(&recall::path(&self.snapshot), deadline)
+            .and_then(|mut state| state.work_in(&roots));
+    }
+
     /// Settles the last hold of the context whose tool call `payload`
     /// reports ([`State::settle`]) by `deadline`: its shell command's key,
     /// or none for any other tool. Errors are dropped: an unsettled hold
@@ -547,7 +578,7 @@ impl Session {
         for step in state.window(agent)? {
             window.push_terms(step.kind, step.terms, step.failed);
         }
-        window.push_terms(Kind::Command, self.placed(terms), false);
+        window.push_terms(Kind::Command, Self::placed(payload, &state, terms), false);
         let db = super::db_path();
         let Some(view) = delivery_files::open(self.remote.as_deref(), &db, &self.projects) else {
             return Ok(None);
@@ -955,6 +986,53 @@ fn patched(payload: &Value, patch: &str) -> Option<String> {
         .map(|path| relative(payload, path.trim()))
         .collect();
     (!paths.is_empty()).then(|| paths.join("\n"))
+}
+
+/// Where the tool call in `payload` works (#326), from its folder (the
+/// payload's `cwd`, which in Codex is a command's `workdir`): a shell
+/// command's segments and the paths they name, as the matcher reads the
+/// line as given, a file tool's file, each file a Codex patch names.
+fn worked(payload: &Value) -> step_folders::Worked {
+    let Some(cwd) = payload["cwd"].as_str().map(Path::new) else {
+        return step_folders::Worked::default();
+    };
+    let home = crate::paths::home();
+    let input = &payload["tool_input"];
+    let files: Vec<&str> = match payload["tool_name"].as_str().unwrap_or_default() {
+        "Bash" | "PowerShell" | "Monitor" => {
+            let Some(line) = command_line(&input["command"]) else {
+                return step_folders::Worked::default();
+            };
+            let terms = terms_of(&Action {
+                kind: Kind::Command,
+                text: line.clone(),
+                failed: false,
+            });
+            return step_folders::command(
+                cwd,
+                home.as_deref(),
+                &command_words(&line),
+                &terms.places,
+            );
+        }
+        "Read" | "Edit" | "MultiEdit" | "Write" => {
+            input["file_path"].as_str().into_iter().collect()
+        }
+        "NotebookEdit" => input["notebook_path"].as_str().into_iter().collect(),
+        "apply_patch" => input["command"]
+            .as_str()
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| {
+                PATCH_FILES
+                    .iter()
+                    .find_map(|prefix| line.strip_prefix(prefix))
+            })
+            .map(str::trim)
+            .collect(),
+        _ => Vec::new(),
+    };
+    step_folders::files(cwd, home.as_deref(), &files)
 }
 
 /// The lines of a Codex patch that name a file, as `apply_patch` writes

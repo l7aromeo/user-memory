@@ -145,7 +145,7 @@ HOOK_NOISY_SPREAD = 0.35
 START_LIMIT_MS = 50
 # The hook lines the cost check times in pairs, by the name their pairs
 # are kept under.
-HOOK_LINES = ("tool", "push", "tagged", "looked_up", "hold", "prompted")
+HOOK_LINES = ("tool", "push", "tagged", "looked_up", "hold", "prompted", "worked", "joined")
 FORGETS = 5
 # The store's global memories the cost phase forgets: each forget is timed
 # with the delivery files and then without them, on another memory.
@@ -667,8 +667,9 @@ def upkeep(binary, bench_binary, db, folder, drawn, limits, hooks_only=False):
 
     tagged = tag_waited(paired, pushed, folders[1], delivery.parent / "sessions", named)
     looked_up = tag_looked_up(binary, env, paired, pushed, folders[1], named, waited)
+    worked, joined = worked_in(env, hook, paired, folder, folders[0], limits, missed_runs)
     pairs = {"tool": tool, "push": push, "tagged": tagged, "looked_up": looked_up,
-             "hold": holding, "prompted": prompted}
+             "hold": holding, "prompted": prompted, "worked": worked, "joined": joined}
     sets = {line: hook_set(pairs[line], missed_runs[line]) for line in HOOK_LINES}
     if hooks_only:
         return {"sets": sets, "hold_missed": missed}
@@ -772,6 +773,39 @@ def tag_looked_up(binary, env, paired, pushed, checkout, named, waited):
     if not all(m.get("ended") for m in json.loads(out.stdout)["memories"]):
         raise SystemExit(f"the tag check never ended the memory waiting for {PENDING_TAG}")
     return took
+
+
+def worked_in(env, hook, paired, folder, plain, limits, missed_runs):
+    """#326's tool step in a repository the session never worked in, and
+    the prompt after it, which resolves the step's checkout with git, joins
+    its project and builds the new scope's base: each run in a session of
+    its own started in `plain`, a folder in no repository, on a repository
+    of its own made in `folder`. The prompt must say the project joined,
+    unless it ran out of its time (`push_checked`). Returns the pairs
+    (`paired`) of each, after the first run."""
+    worked, joined = [], []
+    for n in range(HOOK_RUNS):
+        repo = folder / f"worked{n}"
+        repo.mkdir()
+        key = f"github.com/bench/worked{n}"
+        for args in (["init", "-q"], ["remote", "add", "origin", f"https://{key}.git"]):
+            subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+        session = f"w{n}"
+        hook("SessionStart", session, plain, source="startup")
+        took, _, base = paired(n, "PostToolUse", session, plain, tool_name="Bash",
+                               tool_input={"command": f"git -C {repo} status"},
+                               tool_response={"stdout": ""})
+        if n:
+            worked.append((took, base))
+        took, out, base = paired(n, "UserPromptSubmit", session, plain, prompt="go on")
+        done = push_checked(out, f"+ {key} (worked in)", took, base, limits["joined"],
+                            missed_runs["joined"])
+        if done is None:
+            raise SystemExit(f"the prompt hook did not join {key}, a repository a step worked in, "
+                             f"in {took:.1f} ms, within its {limits['joined']} ms limit: {out!r}")
+        if done and n:
+            joined.append((took, base))
+    return worked, joined
 
 
 def session_rounds(bench_binary, db, alone, delivery, start):
@@ -1137,6 +1171,8 @@ HOOK_WHAT = {"tool": "the tool hook pushing nothing", "push": "the tool hook pus
              "looked_up": "the tool hook looking a tag up",
              "hold": "the pre-tool hook holding a command back",
              "prompted": "the prompt hook pushing a memory",
+             "worked": "the tool hook in a repository the session never worked in",
+             "joined": "the prompt hook joining a repository a step worked in",
              "titled": "the tool hook pushing a server memory's title",
              "served_hold": "the pre-tool hook holding a command back by a server memory's title"}
 # How each hook line is reported: the hook, and what its runs do.
@@ -1148,6 +1184,10 @@ HOOK_SAYS = {"tool": ("tool hook  ", "after a change, nothing pushed"),
                                           "memory its command names"),
              "hold": ("pre-tool hook", "after a change, holding back the command a memory names"),
              "prompted": ("prompt hook", "after a change, pushing the memory its words name"),
+             "worked": ("tool hook  ", "in a repository the session never worked in, keeping its "
+                                       "checkout"),
+             "joined": ("prompt hook", "after that step, resolving the checkout with git and joining "
+                                       "its project, its scope's base built"),
              "titled": ("tool hook  ", "on a server's client, pushing the title of the memory its "
                                        "command names"),
              "served_hold": ("pre-tool hook", "on a server's client, holding back the command a "
@@ -1158,7 +1198,7 @@ def hook_limits(tool_limit, hold_limit, prompt_limit):
     """Each hook line's limit, from the hooks' own (`rust_ms`)."""
     return {"tool": tool_limit, "push": tool_limit, "tagged": TAG_CHECK_LIMITS * tool_limit,
             "looked_up": TAG_CHECK_LIMITS * tool_limit, "hold": hold_limit,
-            "prompted": prompt_limit}
+            "prompted": prompt_limit, "worked": tool_limit, "joined": prompt_limit}
 
 
 def print_hook_line(line, sets, limit):
