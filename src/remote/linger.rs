@@ -8,7 +8,9 @@
 //! answer is written, the server stops writing, then reads and drops what
 //! the client still sends, until the client closes or [`LINGER`] passes.
 //! It is done once here, for every route, so no handler has to read a body
-//! it refuses.
+//! it refuses. A server that is stopping lingers no more: a client that
+//! keeps an idle connection without reading its end, as a proxy's pool may,
+//! would otherwise hold the stop for [`LINGER`].
 
 use std::{
     io,
@@ -19,7 +21,7 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpListener, TcpStream},
-    time::Sleep,
+    sync::watch,
 };
 
 /// The longest a closing connection reads what its client still sends: a
@@ -29,22 +31,28 @@ use tokio::{
 /// The same as the token gate's read of a refused body before #331.
 const LINGER: Duration = Duration::from_secs(2);
 
-/// Bytes read at a time from a closing connection, and dropped: one read
-/// takes what a socket's receive buffer holds.
-const DISCARD_BYTES: usize = 64 * 1024;
+/// Bytes read at a time from a closing connection, and dropped: the read
+/// loops until the socket has nothing more, so the size only sets how many
+/// reads that takes, and 8 KiB on the stack costs a poll little.
+const DISCARD_BYTES: usize = 8 * 1024;
 
-/// The server's listener: its connections close as [`Lingering`] ones.
-pub(super) struct Listener(pub(super) TcpListener);
+/// The server's listener: its connections close as [`Lingering`] ones,
+/// until `stopping` turns true.
+pub(super) struct Listener {
+    pub(super) listener: TcpListener,
+    pub(super) stopping: watch::Receiver<bool>,
+}
 
 impl axum::serve::Listener for Listener {
     type Io = Lingering;
     type Addr = std::net::SocketAddr;
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-        let (stream, address) = axum::serve::Listener::accept(&mut self.0).await;
+        let (stream, address) = axum::serve::Listener::accept(&mut self.listener).await;
         (
             Lingering {
                 stream,
+                stopping: self.stopping.clone(),
                 closing: None,
             },
             address,
@@ -52,17 +60,20 @@ impl axum::serve::Listener for Listener {
     }
 
     fn local_addr(&self) -> io::Result<Self::Addr> {
-        self.0.local_addr()
+        self.listener.local_addr()
     }
 }
 
 /// A connection whose shutdown, which hyper calls once a connection is
 /// done, lingers: it ends the writing side, then reads and drops what
-/// arrives until the client closes, the read fails or [`LINGER`] passes.
+/// arrives until the client closes, the read fails, [`LINGER`] passes or
+/// the server is stopping.
 pub(super) struct Lingering {
     stream: TcpStream,
-    /// When the lingering read gives up; set once the writing side ended.
-    closing: Option<Pin<Box<Sleep>>>,
+    stopping: watch::Receiver<bool>,
+    /// Ends when the lingering read gives up; set once the writing side
+    /// ended.
+    closing: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
 }
 
 impl AsyncRead for Lingering {
@@ -104,7 +115,14 @@ impl AsyncWrite for Lingering {
         let this = &mut *self;
         if this.closing.is_none() {
             ready!(Pin::new(&mut this.stream).poll_shutdown(cx))?;
-            this.closing = Some(Box::pin(tokio::time::sleep(LINGER)));
+            let mut stopping = this.stopping.clone();
+            this.closing = Some(Box::pin(async move {
+                tokio::select! {
+                    () = tokio::time::sleep(LINGER) => {}
+                    // A dropped sender is a server gone: stop too.
+                    _ = stopping.wait_for(|stopping| *stopping) => {}
+                }
+            }));
         }
         let mut dropped = [0u8; DISCARD_BYTES];
         loop {

@@ -585,9 +585,13 @@ pub async fn host(options: HostOptions) -> Result<()> {
         .fallback(|| async { StatusCode::NOT_FOUND });
     println!("Listening: http://{address}/mcp");
     eprintln!("Access-token file: {}", token_file.display());
-    axum::serve(linger::Listener(listener), router)
+    // Connections still closing linger no more once the server stops.
+    let (stop_lingering, stopping) = tokio::sync::watch::channel(false);
+    let listener = linger::Listener { listener, stopping };
+    axum::serve(listener, router)
         .with_graceful_shutdown(async move {
             stopped().await;
+            let _ = stop_lingering.send(true);
             shutdown.cancel();
         })
         .await?;

@@ -1302,3 +1302,38 @@ fn a_refused_body_sent_whole_gets_its_answer_not_a_reset() {
         cases.len() * REFUSED_RUNS
     );
 }
+
+/// How long a closing connection reads what its client still sends,
+/// src/remote/linger.rs's `LINGER`.
+const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
+
+// A stopping server lingers on no connection: a client that keeps an idle
+// connection and never reads the server's end of it, as a proxy's pool may,
+// doesn't hold the stop for the linger (#331).
+#[cfg(unix)]
+#[test]
+fn a_stopping_server_waits_for_no_idle_connection_to_close() {
+    let mut host = Host::start(&[]);
+    let mut idle = TcpStream::connect(&host.address).unwrap();
+    idle.set_read_timeout(Some(STUCK)).unwrap();
+    idle.write_all(format!("GET / HTTP/1.1\r\nHost: {}\r\n\r\n", host.address).as_bytes())
+        .unwrap();
+    let mut answer = [0u8; 4096];
+    let read = idle.read(&mut answer).unwrap();
+    assert!(
+        answer[..read].starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&answer[..read])
+    );
+    let started = std::time::Instant::now();
+    let stopped = Command::new("kill")
+        .args(["-TERM", &host.child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(stopped.success());
+    let status = host.child.wait().unwrap();
+    let took = started.elapsed();
+    assert!(status.success(), "{status:?}");
+    assert!(took < LINGER, "the stop took {took:?}");
+    drop(idle);
+}
