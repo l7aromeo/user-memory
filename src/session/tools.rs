@@ -520,10 +520,12 @@ impl Session {
     /// deferred in this stretch, whose memory may hold a command
     /// ([`push::Voice::holds`]), strongest first, at most
     /// [`hold::HOLD_PER_EVENT`] within [`HOLD_CHARS`]. The command is not added
-    /// to the window: the post-tool hook does that once it runs. A
-    /// server's store holds nothing: a hold shows a passage and its label,
-    /// which only this machine's store gives the hook. Past the deadline it
-    /// holds nothing and writes nothing.
+    /// to the window: the post-tool hook does that once it runs. On a
+    /// server's store a hold names each memory once, whichever passage
+    /// matched, by its title from the connector, or its id alone when the
+    /// title does not come in time; a memory a push or hold named in this
+    /// stretch holds no more. Past the deadline it holds nothing and writes
+    /// nothing, so the command runs.
     pub(super) fn hold(
         &self,
         payload: &Value,
@@ -531,9 +533,6 @@ impl Session {
         terms: Terms,
         deadline: Instant,
     ) -> anyhow::Result<Option<String>> {
-        if self.remote.is_some() {
-            return Ok(None);
-        }
         let mut state = State::open(&recall::path(&self.snapshot), deadline)?;
         let agent = payload["agent_id"].as_str().unwrap_or(recall::MAIN);
         let mut window = Window::default();
@@ -542,7 +541,7 @@ impl Session {
         }
         window.push_terms(Kind::Command, terms, false);
         let db = super::db_path();
-        let Some(view) = delivery_files::open(None, &db, &self.projects) else {
+        let Some(view) = delivery_files::open(self.remote.as_deref(), &db, &self.projects) else {
             return Ok(None);
         };
         let found = view.rank(&window)?;
@@ -553,7 +552,10 @@ impl Session {
         let mut holding: Vec<&Matched> = Vec::new();
         for matched in found.iter().filter(|m| m.hold()) {
             let id = view.id(matched.memory)?;
-            if !handled.contains(id, matched.slot) && !stopped.iter().any(|s| s == id) {
+            // On a server's store a memory is held by its title, once.
+            let named = self.remote.is_some()
+                && (handled.named(id) || holding.iter().any(|m| m.memory == matched.memory));
+            if !named && !handled.contains(id, matched.slot) && !stopped.iter().any(|s| s == id) {
                 holding.push(matched);
             }
         }
@@ -561,14 +563,46 @@ impl Session {
             return Ok(None);
         }
         let read = holding.len().min(HOLD_READ);
-        let conn = Connection::open_with_flags(
-            &db,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        let held = hold::lines(&conn, &view, &holding[..read], deadline)?;
+        let held = match &self.remote {
+            // The store is opened only for a match's text, and only here.
+            None => {
+                let conn = Connection::open_with_flags(
+                    &db,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                )?;
+                hold::lines(&conn, &view, &holding[..read], deadline)?
+            }
+            // A server's titles, from the connector, current to the files
+            // matched; a lookup that ends late leaves the hold no time to
+            // be written, so the command runs.
+            Some(url) => {
+                if Instant::now() >= deadline {
+                    return Ok(None);
+                }
+                let ids = holding[..read]
+                    .iter()
+                    .map(|m| view.id(m.memory).map(str::to_owned))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let titles = crate::remote::titles::channel::lookup(
+                    url,
+                    &delivery_files::scope(&self.projects),
+                    &delivery_files::newest(&view),
+                    &ids,
+                    deadline,
+                );
+                hold::served(&view, &holding[..read], titles.as_ref(), recall::NAMED)?
+            }
+        };
+        let key = |slot: i64| {
+            if self.remote.is_some() {
+                recall::NAMED
+            } else {
+                slot
+            }
+        };
         let mut unread = Vec::with_capacity(holding.len() - read);
         for matched in &holding[read..] {
-            unread.push((view.id(matched.memory)?, matched.slot));
+            unread.push((view.id(matched.memory)?, key(matched.slot)));
         }
         let offers: Vec<Offer> = held
             .iter()

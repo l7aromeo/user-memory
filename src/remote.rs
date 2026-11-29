@@ -29,6 +29,7 @@ pub(crate) mod marker;
 pub(crate) mod refused;
 pub(crate) mod scope;
 mod sessions;
+pub(crate) mod stopped;
 pub(crate) mod tags;
 pub(crate) mod titles;
 mod tokens;
@@ -551,6 +552,7 @@ pub async fn host(options: HostOptions) -> Result<()> {
     let delivery = delivery::routes(db.clone(), allowed.clone());
     let titles = titles::routes(db.clone(), allowed.clone());
     let usage = usage::routes(db.clone(), allowed.clone());
+    let stopped_route = stopped::routes(db.clone(), allowed.clone());
     let tag_route = tags::routes(db.clone(), allowed);
     let health = Health::new(db.clone());
     let service: StreamableHttpService<crate::UserMemoryServer, sessions::Sessions> =
@@ -564,7 +566,7 @@ pub async fn host(options: HostOptions) -> Result<()> {
             sessions::Sessions::start(),
             config,
         );
-    // /mcp, the export, import, delivery, titles, use and tags endpoints and a
+    // /mcp, the export, import, delivery, titles, use, stopped and tags endpoints and a
     // token's own revocation need a token (src/remote/gate.rs). `/` names
     // the service for health checks and reverse-proxy smoke tests, reads no
     // memory and needs no token; other paths are 404.
@@ -574,6 +576,7 @@ pub async fn host(options: HostOptions) -> Result<()> {
         .merge(delivery)
         .merge(titles)
         .merge(usage)
+        .merge(stopped_route)
         .merge(tag_route)
         .merge(own_token)
         .layer(middleware::from_fn_with_state(gate, gate::authenticate))

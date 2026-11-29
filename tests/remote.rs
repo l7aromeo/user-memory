@@ -2244,7 +2244,7 @@ fn the_transfer_endpoints_refuse_bad_tokens_foreign_hosts_and_oversized_imports(
         )
     };
     let address = host.address.clone();
-    for path in ["/export", "/import"] {
+    for path in ["/export", "/import", "/stopped"] {
         assert_eq!(
             raw(&host, &post(path, &address, None, 2), b"{}").0,
             401,
@@ -6005,64 +6005,8 @@ fn a_lookup_that_runs_to_the_deadline_still_leaves_the_id_only_line() {
             ("USER_MEMORY_TEST_LOOKUP_OVERRUN_MS", "100".to_owned()),
         ],
     };
-    let mut connector = machine.connector();
-    machine.hook_with("session-start", "s", json!({"source": "startup"}));
-    machine.marker();
-    time::until("the connector answers lookups", || {
-        endpoint(machine.home.path()).is_some()
-    });
-    connector.0.kill().unwrap();
-    connector.0.wait().unwrap();
-    let home = machine.home.path();
-    let open = |extension: &str| {
-        fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(find(home, extension).unwrap())
-            .unwrap()
-    };
-    let connected = open("connected");
-    connected.lock_shared().unwrap();
-    let titles_lock = find(home, "titles").unwrap().with_extension("titles.lock");
-    let owner = fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(titles_lock)
-        .unwrap();
-    owner.lock().unwrap();
-    let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut file = endpoint(home).unwrap();
-    file["port"] = json!(silent.local_addr().unwrap().port());
-    fs::write(find(home, "titles").unwrap(), file.to_string()).unwrap();
-    // One connection for each hook's lookup, kept open and never answered.
-    let held = std::thread::spawn(move || {
-        (0..2)
-            .map(|_| silent.accept().map(|(stream, _)| stream))
-            .collect::<Vec<_>>()
-    });
-    // The connector is gone, so the test keeps the marker recent as its
-    // polls would: past the served age, a hook skips the lookup this test
-    // is about and returns at once (#312).
-    let marker = machine.marker();
-    let poll_now = || {
-        fs::File::options()
-            .write(true)
-            .open(&marker)
-            .unwrap()
-            .set_modified(std::time::SystemTime::now())
-            .unwrap();
-        let age = fs::metadata(&marker)
-            .unwrap()
-            .modified()
-            .unwrap()
-            .elapsed()
-            .unwrap_or_default();
-        assert!(
-            age < poll,
-            "the marker is {age:?} old, past a poll: the hook would not ask for titles"
-        );
-    };
-    poll_now();
+    let silent = SilentTitles::start(&machine, machine.connector(), poll, 2);
+    silent.poll_now();
     let started = std::time::Instant::now();
     assert_eq!(
         machine.ran("s", "quokka-deploy --now"),
@@ -6076,7 +6020,7 @@ fn a_lookup_that_runs_to_the_deadline_still_leaves_the_id_only_line() {
     machine
         .env
         .push((time::HOOK_LIMITS.0, time::HOOK_LIMITS.1.to_owned()));
-    poll_now();
+    silent.poll_now();
     let started = std::time::Instant::now();
     let restored = machine.hook_with("working-set", "s", json!({"source": "compact"}));
     assert!(
@@ -6091,10 +6035,83 @@ fn a_lookup_that_runs_to_the_deadline_still_leaves_the_id_only_line() {
         )),
         "{restored}"
     );
-    // The connections stay open until the test ends: a hook that never
-    // asks leaves the second accept waiting, never the test.
-    drop(held);
-    drop((owner, connected));
+    drop(silent);
+}
+
+/// A stand-in for the connector that answers title lookups, killed once
+/// it answered: it holds the `connected` and titles locks and names a port
+/// that accepts connections and never answers them.
+struct SilentTitles {
+    _connected: fs::File,
+    _owner: fs::File,
+    /// The accepted connections, kept open until the test ends: a hook that
+    /// never asks leaves an accept waiting, never the test.
+    _held: std::thread::JoinHandle<Vec<std::io::Result<TcpStream>>>,
+    marker: std::path::PathBuf,
+    poll: Duration,
+}
+
+impl SilentTitles {
+    /// Starts once `connector`, polling every `poll`, answers lookups for
+    /// `machine`, then kills it; the port accepts `accepts` connections.
+    fn start(machine: &Machine, mut connector: ChildGuard, poll: Duration, accepts: usize) -> Self {
+        machine.hook_with("session-start", "s", json!({"source": "startup"}));
+        let marker = machine.marker();
+        time::until("the connector answers lookups", || {
+            endpoint(machine.home.path()).is_some()
+        });
+        connector.0.kill().unwrap();
+        connector.0.wait().unwrap();
+        let home = machine.home.path();
+        let open = |path: std::path::PathBuf| {
+            fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(path)
+                .unwrap()
+        };
+        let connected = open(find(home, "connected").unwrap());
+        connected.lock_shared().unwrap();
+        let owner = open(find(home, "titles").unwrap().with_extension("titles.lock"));
+        owner.lock().unwrap();
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut file = endpoint(home).unwrap();
+        file["port"] = json!(silent.local_addr().unwrap().port());
+        fs::write(find(home, "titles").unwrap(), file.to_string()).unwrap();
+        let held = std::thread::spawn(move || {
+            (0..accepts)
+                .map(|_| silent.accept().map(|(stream, _)| stream))
+                .collect::<Vec<_>>()
+        });
+        Self {
+            _connected: connected,
+            _owner: owner,
+            _held: held,
+            marker,
+            poll,
+        }
+    }
+
+    /// Keeps the marker recent, as the killed connector's polls would: past
+    /// the served age, a hook skips the lookup and returns at once (#312).
+    fn poll_now(&self) {
+        fs::File::options()
+            .write(true)
+            .open(&self.marker)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+        let age = fs::metadata(&self.marker)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .elapsed()
+            .unwrap_or_default();
+        assert!(
+            age < self.poll,
+            "the marker is {age:?} old, past a poll: the hook would not ask for titles"
+        );
+    }
 }
 
 // A killed connector leaves its endpoint file, whose port another program
@@ -6604,4 +6621,402 @@ fn a_killed_hosts_port_goes_to_no_other_test() {
         taken, killed,
         "another process was given the killed host's port"
     );
+}
+
+/// Opens every hold on a server's store, which names its memories as lines
+/// (src/memory/hold.rs's `SEVERAL`).
+const HOLD_OPENING: &str = "Held back once by user-memory to show what matches this command before it runs (not an error, and not the user's refusal):";
+
+/// Ends a hold that names one memory.
+const HOLD_AGAIN_ONE: &str =
+    "If the command keeps to it, run the same command again; it will not be held again.";
+
+/// Comes before the end of a hold that names an agent's note.
+const HOLD_WEIGH: &str = "An agent's note is not the user's rule: weigh it. ";
+
+/// The command the memories of the hold tests name.
+const PUBLISH: &str = "quokka-pack publish";
+
+/// A hold's reason on a server's store naming one memory by `line`, and
+/// whether that memory is an agent's note.
+fn held_by(line: &str, note: bool) -> String {
+    let weigh = if note { HOLD_WEIGH } else { "" };
+    format!("{HOLD_OPENING}\n{line}\n{weigh}{HOLD_AGAIN_ONE}")
+}
+
+/// Records `memory` through the host's MCP endpoint, as call `id`; its id.
+fn record_on(host: &Host, id: u64, memory: Value) -> String {
+    host.rpc(initialize(id));
+    let reply = host.rpc(call(id + 1, "record", memory));
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"));
+    serde_json::from_str::<Value>(text).unwrap()["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{text}"))
+        .to_owned()
+}
+
+/// The user's rule naming [`PUBLISH`], recorded on `host` as call `id`.
+fn publish_rule(host: &Host, id: u64) -> String {
+    record_on(
+        host,
+        id,
+        json!({"type":"preference","category":"build","title":"Run quokka-pack verify before quokka-pack publish","content":"Run `quokka-pack verify` before every `quokka-pack publish`.","reason":"Because","scope":"global","user_confirmed":true}),
+    )
+}
+
+/// An agent's note naming [`PUBLISH`], of `memory_type`, recorded on
+/// `host` as call `id`.
+fn publish_note(host: &Host, id: u64, memory_type: &str, title: &str) -> String {
+    record_on(
+        host,
+        id,
+        json!({"type":memory_type,"category":"build","context":"Releasing","title":title,"content":"Never run `quokka-pack publish` before the manifest check passes.","reason":"Because","scope":"global","source":"observed","user_confirmed":true,"evidence":"A publish went out unchecked","origin":"chat/a"}),
+    )
+}
+
+/// The held and overridden marks of each use row of `memory` on `host`'s
+/// store, by origin.
+fn outcomes(host: &Host, memory: &str) -> Vec<(String, Option<bool>, Option<bool>)> {
+    let conn = rusqlite::Connection::open(host.root.path().join("shared.sqlite3")).unwrap();
+    let mut statement = conn
+        .prepare(
+            "SELECT origin, held, overridden FROM memory_use WHERE memory = ?1 ORDER BY origin",
+        )
+        .unwrap();
+    statement
+        .query_map([memory], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+impl Machine {
+    /// A machine of `host`'s clients, its marker polled every `poll`, with
+    /// `env` added.
+    fn of(host: &Host, poll: Duration, env: &[(&'static str, &str)]) -> Self {
+        let mut machine = Machine {
+            home: tempdir().unwrap(),
+            url: format!("http://{}/mcp", host.address),
+            token: host.root.path().join("token"),
+            env: vec![("USER_MEMORY_MARKER_POLL_MS", poll.as_millis().to_string())],
+        };
+        machine
+            .env
+            .extend(env.iter().map(|(k, v)| (*k, (*v).to_owned())));
+        // A session's use counts for its projects: one with none sends none.
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["remote", "add", "origin", "git@github.com:acme/quokka.git"],
+        ] {
+            let out = Command::new("git")
+                .args(args)
+                .current_dir(machine.home.path())
+                .sandboxed(machine.home.path())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+        }
+        machine
+    }
+
+    /// The reason the pre-tool hook held `command` back with, in session
+    /// `session` as call `call`; none when the command runs.
+    fn before(&self, session: &str, call: &str, command: &str) -> Option<String> {
+        let out = self.hook_with(
+            "pre-tool-use",
+            session,
+            json!({"tool_name":"Bash","tool_input":{"command":command},"tool_use_id":call}),
+        );
+        if out.is_empty() {
+            return None;
+        }
+        let out: Value = serde_json::from_str(&out).unwrap();
+        let decision = &out["hookSpecificOutput"];
+        assert_eq!(decision["permissionDecision"], "deny", "{out}");
+        Some(
+            decision["permissionDecisionReason"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )
+    }
+
+    /// The push after `command` ran in session `session` as call `call`.
+    fn after(&self, session: &str, call: &str, command: &str) -> String {
+        added(&self.hook_with(
+            "post-tool-use",
+            session,
+            json!({"tool_name":"Bash","tool_input":{"command":command},"tool_use_id":call,"tool_response":{"stdout":""}}),
+        ))
+    }
+
+    /// A prompt in session `session`, which sends the session's use.
+    fn prompt(&self, session: &str) {
+        self.hook_with("prompt-submit", session, json!({"prompt": "Go on."}));
+    }
+
+    /// Waits until a session started now is held back on `command` with
+    /// `want`: the connector's titles caught up with the server. Each try
+    /// is a session of its own, so no try's hold is a later one's.
+    fn until_held(&self, command: &str, want: &str) {
+        let mut tries = 0;
+        time::until("the hold the connector's titles give", || {
+            tries += 1;
+            let session = format!("probe-hold-{tries}");
+            self.hook_with("session-start", &session, json!({"source": "startup"}));
+            let held = self.before(&session, "t-probe", command);
+            // Shown only when the test fails: what the last tries held.
+            eprintln!("try {tries}: {held:?}");
+            held.as_deref() == Some(want)
+        });
+    }
+
+    /// Session `session`, started now, held back on [`PUBLISH`] and then
+    /// running it again unchanged, overriding the hold; its use sent.
+    fn overrides(&self, session: &str) {
+        self.hook_with("session-start", session, json!({"source": "startup"}));
+        assert!(
+            self.before(session, "t-1", PUBLISH).is_some(),
+            "{session}: held"
+        );
+        assert_eq!(
+            self.before(session, "t-2", PUBLISH),
+            None,
+            "{session}: re-run"
+        );
+        self.after(session, "t-2", PUBLISH);
+        self.prompt(session);
+    }
+}
+
+// A server's client holds a command that the user's rule names once, as a
+// local store's does (#328): the hold names the rule by its title from the
+// connector. The same command again runs, and the push after it leaves the
+// rule out. The outcome reaches the server's store at the next prompt:
+// overridden when the next call runs the held command again, heeded when it
+// does anything else first. A rule pushed by its title in this stretch
+// holds no more.
+#[test]
+fn a_server_s_rule_holds_a_command_once_by_its_title_and_its_outcome_reaches_the_server() {
+    let host = Host::start(root());
+    let rule = publish_rule(&host, 1);
+    let machine = Machine::of(&host, Duration::from_millis(300), &[]);
+    let _connector = machine.connector();
+    machine.hook_with("session-start", "s", json!({"source": "startup"}));
+    machine.marker();
+    let line = title_line(
+        &rule,
+        "",
+        "Run quokka-pack verify before quokka-pack publish",
+    );
+    let held = held_by(&line, false);
+    machine.until_held(PUBLISH, &held);
+
+    machine.hook_with("session-start", "ran", json!({"source": "startup"}));
+    assert_eq!(machine.before("ran", "t-1", PUBLISH), Some(held.clone()));
+    assert_eq!(machine.before("ran", "t-2", PUBLISH), None, "held once");
+    assert_eq!(
+        machine.after("ran", "t-2", PUBLISH),
+        "",
+        "the hold showed it"
+    );
+    machine.prompt("ran");
+
+    machine.hook_with("session-start", "heeded", json!({"source": "startup"}));
+    assert_eq!(machine.before("heeded", "t-1", PUBLISH), Some(held));
+    machine.hook_with(
+        "post-tool-use",
+        "heeded",
+        json!({"tool_name":"Read","tool_input":{"file_path":"manifest.toml"},"tool_use_id":"t-2","tool_response":"read"}),
+    );
+    machine.prompt("heeded");
+
+    let rows = outcomes(&host, &rule);
+    for (session, overridden) in [("ran", true), ("heeded", false)] {
+        let origin = format!("claude:session/{session}");
+        assert!(
+            rows.contains(&(origin, Some(true), Some(overridden))),
+            "{session}: {rows:?}"
+        );
+    }
+
+    machine.hook_with("session-start", "pushed", json!({"source": "startup"}));
+    let pushed = machine.after("pushed", "t-1", "quokka-pack verify");
+    assert!(pushed.contains(&line), "{pushed}");
+    assert_eq!(
+        machine.before("pushed", "t-2", PUBLISH),
+        None,
+        "named in this stretch already"
+    );
+}
+
+// An agent's note holds marked as one, to be weighed; an agent's note of a
+// rule's type, which reads as the user's wish, never holds, as on a local
+// store (#118, #328).
+#[test]
+fn a_server_s_agent_s_note_holds_to_be_weighed_and_one_of_a_rule_s_type_never() {
+    let host = Host::start(root());
+    let note = publish_note(&host, 1, "lesson", "quokka-pack publish goes out unchecked");
+    let machine = Machine::of(&host, Duration::from_millis(300), &[]);
+    let _connector = machine.connector();
+    machine.hook_with("session-start", "s", json!({"source": "startup"}));
+    machine.marker();
+    let held = held_by(
+        &title_line(
+            &note,
+            "An agent's note: ",
+            "quokka-pack publish goes out unchecked",
+        ),
+        true,
+    );
+    machine.until_held(PUBLISH, &held);
+
+    host.rpc(call(
+        10,
+        "forget",
+        json!({"memory_id":note,"user_confirmed":true}),
+    ));
+    let wish = publish_note(
+        &host,
+        11,
+        "preference",
+        "Check the manifest before quokka-pack publish",
+    );
+    let line = title_line(
+        &wish,
+        "An agent's note, not the user's rule: ",
+        "Check the manifest before quokka-pack publish",
+    );
+    machine.until_pushed(PUBLISH, |pushed| pushed.contains(&line));
+    machine.hook_with("session-start", "wish", json!({"source": "startup"}));
+    assert_eq!(machine.before("wish", "t-1", PUBLISH), None);
+    assert!(machine.after("wish", "t-1", PUBLISH).contains(&line));
+}
+
+// With no title in time the hold names its memory by the id alone, with no
+// word on whose it is, and the connector's late answer costs the hook its
+// wait for titles at most: under the hold's own limit over a hook that
+// finds no connector to ask (#328).
+#[test]
+fn a_server_s_hold_without_a_title_in_time_names_the_id_alone() {
+    let host = Host::start(root());
+    let note = publish_note(&host, 1, "lesson", "quokka-pack publish goes out unchecked");
+    let machine = Machine::of(
+        &host,
+        Duration::from_millis(300),
+        &[("USER_MEMORY_TEST_TITLES_DELAY_MS", "2000")],
+    );
+    let _connector = machine.connector();
+    machine.hook_with("session-start", "s", json!({"source": "startup"}));
+    machine.marker();
+    time::until("the connector answers lookups", || {
+        endpoint(machine.home.path()).is_some()
+    });
+    let held = held_by(&pointer_line(&note), false);
+    let timed = |session: &str| {
+        machine.hook_with("session-start", session, json!({"source": "startup"}));
+        let started = std::time::Instant::now();
+        assert_eq!(
+            machine.before(session, "t-1", PUBLISH).as_deref(),
+            Some(held.as_str()),
+            "{session}"
+        );
+        started.elapsed()
+    };
+    let slowed = (0..3).map(|n| timed(&format!("late{n}"))).min().unwrap();
+    let endpoint_file = find(machine.home.path(), "titles").unwrap();
+    let aside = endpoint_file.with_extension("aside");
+    fs::rename(&endpoint_file, &aside).unwrap();
+    let alone = (0..3).map(|n| timed(&format!("alone{n}"))).min().unwrap();
+    fs::rename(&aside, &endpoint_file).unwrap();
+    let added = slowed.saturating_sub(alone);
+    assert!(added < HOLD_LIMIT, "{added:?} added over {alone:?}");
+}
+
+/// The pre-tool hook's hold limit, src/session/tools.rs's `HOLD_LIMIT`.
+const HOLD_LIMIT: Duration = Duration::from_millis(250);
+
+/// The hold's deadline under `time::HOOK_ROOM`: [`HOLD_LIMIT`] scaled ten
+/// times.
+const HOLD_ROOM: Duration = Duration::from_millis(2500);
+
+// A lookup that ends past the hold's deadline, as when the OS ends a read's
+// wait a timer tick late, leaves the hold no time to be written: the command
+// runs (#328). The test stands in for the answering connector with a port
+// that accepts and never answers, and makes the lookup end 100 ms past its
+// deadline on any OS.
+#[test]
+fn a_server_s_hold_whose_lookup_runs_out_of_time_lets_the_command_run() {
+    let poll = Duration::from_millis(300);
+    let host = Host::start(root());
+    publish_rule(&host, 1);
+    let machine = Machine::of(
+        &host,
+        poll,
+        &[
+            // The hook would wait a minute for titles, past its deadline,
+            // and its wait ends late.
+            ("USER_MEMORY_TEST_TITLE_WAIT_MS", "60000"),
+            ("USER_MEMORY_TEST_LOOKUP_OVERRUN_MS", "100"),
+        ],
+    );
+    let silent = SilentTitles::start(&machine, machine.connector(), poll, 1);
+    silent.poll_now();
+    let started = std::time::Instant::now();
+    assert_eq!(machine.before("s", "t-1", PUBLISH), None, "ran");
+    assert!(
+        started.elapsed() > HOLD_ROOM,
+        "the lookup ran past the hold's deadline: {:?}",
+        started.elapsed()
+    );
+}
+
+// An agent's note whose hold agents ran past, unchanged, in three sessions
+// in a row holds no more in the fourth on a server's store too: session
+// start asks the server which notes stopped (`POST /stopped`), and the note
+// is pushed after the command instead. A server without the route, as one
+// released before it, keeps it holding (#118, #328).
+#[test]
+fn a_server_s_note_run_past_in_three_sessions_stops_holding_unless_the_server_is_older() {
+    for older in [false, true] {
+        let env: &[(&str, &str)] = if older {
+            &[("USER_MEMORY_TEST_NO_STOPPED_ROUTE", "1")]
+        } else {
+            &[]
+        };
+        let host = Host::start_with(root(), None, env);
+        let note = publish_note(&host, 1, "lesson", "quokka-pack publish goes out unchecked");
+        let machine = Machine::of(&host, Duration::from_millis(300), &[]);
+        let _connector = machine.connector();
+        machine.hook_with("session-start", "s", json!({"source": "startup"}));
+        machine.marker();
+        let line = title_line(
+            &note,
+            "An agent's note: ",
+            "quokka-pack publish goes out unchecked",
+        );
+        machine.until_held(PUBLISH, &held_by(&line, true));
+        for session in ["s1", "s2", "s3"] {
+            machine.overrides(session);
+        }
+        let overridden = outcomes(&host, &note)
+            .into_iter()
+            .filter(|(origin, ..)| origin.starts_with("claude:session/s"))
+            .filter(|(_, held, overridden)| *held == Some(true) && *overridden == Some(true))
+            .count();
+        assert_eq!(overridden, 3, "older: {older}");
+        machine.hook_with("session-start", "s4", json!({"source": "startup"}));
+        let held = machine.before("s4", "t-1", PUBLISH);
+        if older {
+            assert!(held.is_some(), "an older server: still held");
+        } else {
+            assert_eq!(held, None, "stopped");
+            assert!(
+                machine.after("s4", "t-1", PUBLISH).contains(&line),
+                "pushed after instead"
+            );
+        }
+    }
 }
