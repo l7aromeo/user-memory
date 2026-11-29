@@ -2101,6 +2101,7 @@ dependencies = [
  "dunce",
  "foldhash",
  "futures-core",
+ "http-body",
  "jiff",
  "proc-macro2",
  "rand",

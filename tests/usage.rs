@@ -1289,8 +1289,19 @@ fn a_refused_body_sent_whole_gets_its_answer_not_a_reset() {
                     .send()
                     .await;
                 match sent {
-                    Ok(response) if response.status().as_u16() == status => {}
-                    Ok(response) => failed.push(format!("{route}: {}", response.status())),
+                    // Its body unread, the connection closes, so the client
+                    // never sends its next request on it.
+                    Ok(response)
+                        if response.status().as_u16() == status
+                            && response
+                                .headers()
+                                .get("connection")
+                                .is_some_and(|close| close == "close") => {}
+                    Ok(response) => failed.push(format!(
+                        "{route}: {} {:?}",
+                        response.status(),
+                        response.headers().get("connection")
+                    )),
                     Err(err) => failed.push(format!("{route}: {err:?}")),
                 }
             }
@@ -1302,10 +1313,24 @@ fn a_refused_body_sent_whole_gets_its_answer_not_a_reset() {
         failed.len(),
         cases.len() * REFUSED_RUNS
     );
+    // A request whose body is read keeps its connection.
+    let read = runtime
+        .block_on(
+            client
+                .post(format!("http://{}/stopped", host.address))
+                .bearer_auth(SHARED)
+                .header("Content-Type", "application/json")
+                .body("{}")
+                .send(),
+        )
+        .unwrap();
+    assert_eq!(read.status(), 200);
+    assert_eq!(read.headers().get("connection"), None);
 }
 
 /// How long a closing connection reads what its client still sends,
 /// src/remote/linger.rs's `LINGER`.
+#[cfg(unix)]
 const LINGER: std::time::Duration = std::time::Duration::from_secs(2);
 
 // A stopping server lingers on no connection: a client that keeps an idle
