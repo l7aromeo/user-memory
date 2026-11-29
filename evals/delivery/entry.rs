@@ -81,6 +81,10 @@ enum Command {
         /// The strongest matches printed per action.
         #[arg(long, default_value_t = 40)]
         top: usize,
+        /// The folder the tasks run in, which a tool hook takes off each
+        /// path a step touches before a memory's path target is matched.
+        #[arg(long)]
+        root: Option<String>,
         #[command(flatten)]
         tuning: TuningArgs,
     },
@@ -191,6 +195,8 @@ fn matched(index: &View, m: &Matched) -> Result<Value, String> {
         "anchored": m.anchored,
         "command": m.command,
         "program_only": m.program_only,
+        "by_target": m.by_target,
+        "held_by_target": m.held_by_target,
         "push": m.push(),
         "failure": m.failure(),
         "hold": m.hold(),
@@ -216,9 +222,17 @@ fn run(cli: Cli) -> Result<(), String> {
             index,
             tasks,
             top,
+            root,
             tuning,
         } => {
             let index = base(&index)?;
+            let projects = index.base.header.projects.clone();
+            let root: Vec<String> = root
+                .iter()
+                .flat_map(|root| root.split('/'))
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect();
             let text =
                 fs::read_to_string(&tasks).map_err(|e| format!("{}: {e}", tasks.display()))?;
             let tasks: Vec<Task> = serde_json::from_str(&text).map_err(|e| e.to_string())?;
@@ -226,7 +240,17 @@ fn run(cli: Cli) -> Result<(), String> {
             for task in &tasks {
                 let mut window = Window::with(tuning.tuning());
                 for (i, input) in task.actions.iter().enumerate() {
-                    window.push(&action(input)?);
+                    // As a tool hook adds a step: its paths placed in the
+                    // scope, from the folder the session runs in.
+                    let action = action(input)?;
+                    let mut terms = matcher::terms_of(&action);
+                    terms.in_scope(&projects);
+                    for path in &mut terms.step_paths {
+                        if !root.is_empty() && path.names.starts_with(&root) {
+                            path.names.drain(..root.len());
+                        }
+                    }
+                    window.push_terms(action.kind, terms, action.failed);
                     let found = index.rank(&window).map_err(|e| e.to_string())?;
                     let shown = found
                         .iter()

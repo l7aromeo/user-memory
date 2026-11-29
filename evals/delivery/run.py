@@ -63,7 +63,8 @@ HALF_LIVES = [2.0, 5.0, 10.0]
 ANCHOR_RULES = [False, True]
 # Shapes of memory the report breaks down, and how a delivery is classed.
 SHAPES = ("note", "program note", "trap", "lesson", "decision", "rule", "merged", "look-alike", "carried",
-          "short", "provenance", "filler")
+          "short", "provenance", "filler", "targeted command", "targeted path", "targeted placeholder",
+          "targeted program")
 HOWS = ("now", "late", "about", "elsewhere")
 # Budgets of #125.
 PUSH_PRECISION = 0.8
@@ -202,9 +203,10 @@ def build(folder, binary, drawn):
     subprocess.run([str(binary), "search"], env=env, check=True, capture_output=True)
     conn = sqlite3.connect(db)
     conn.executemany(
-        "INSERT INTO memories(id,memory_type,category,title,content,context,evidence,scope,project) "
-        "VALUES (:id,:type,:category,:title,:content,:context,:evidence,:scope,:project)",
-        drawn["memories"])
+        "INSERT INTO memories(id,memory_type,category,title,content,context,evidence,scope,project,applies_to) "
+        "VALUES (:id,:type,:category,:title,:content,:context,:evidence,:scope,:project,:applies_to)",
+        [{**m, "applies_to": json.dumps(m["applies_to"] or [], separators=(",", ":"))}
+         for m in drawn["memories"]])
     conn.commit()
     conn.close()
     subprocess.run([str(binary), "reindex"], env=env, check=True, capture_output=True)
@@ -219,7 +221,7 @@ def bench(bench_binary, *args):
 def match(bench_binary, index, drawn, folder, tuning):
     tasks = folder / "tasks.json"
     tasks.write_text(json.dumps([{"id": t["id"], "actions": t["actions"]} for t in drawn["tasks"]]))
-    args = ["match", "--index", index, "--tasks", tasks]
+    args = ["match", "--index", index, "--tasks", tasks, "--root", world.ROOT_FOLDER]
     for flag, value in tuning.items():
         if value is True:
             args.append(f"--{flag}")

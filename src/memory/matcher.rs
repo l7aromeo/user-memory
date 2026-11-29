@@ -332,6 +332,21 @@ pub(crate) struct Terms {
 }
 
 impl Terms {
+    /// Places each path a step touches in the project of a scope of
+    /// `projects` when it holds one alone, so a memory's path target is
+    /// matched in that project's tree (#326); else in a repository not
+    /// known, where only global memories' path targets are matched. Each
+    /// path is read from the session's folder: a project the session sees
+    /// beside its own, a folder in no repository, or a command that changes
+    /// folder, is not told apart yet.
+    pub(crate) fn in_scope(&mut self, projects: &[String]) {
+        if let [project] = projects {
+            for path in &mut self.step_paths {
+                path.base = Base::Project(project.clone());
+            }
+        }
+    }
+
     fn words(&mut self, stems: &mut Stems, text: &str) {
         self.stems.extend(stems.all(text));
     }

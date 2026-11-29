@@ -99,6 +99,14 @@ def tested(candidate, bars, action_kind):
         out.add("failure")
     if action_kind == "command" and candidate["command"] and score >= bars["hold"]:
         out.add("hold")
+    # A memory's target names the step (#326): pushed, after a failure
+    # too, and held where a command target names the command, whatever
+    # the bars.
+    if candidate.get("by_target"):
+        out |= {"push"} if candidate["fired"] else set()
+        out |= {"failure"} if candidate["failed"] else set()
+    if candidate.get("held_by_target"):
+        out.add("hold")
     return out
 
 
