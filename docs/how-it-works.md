@@ -376,9 +376,12 @@ From user-memory, matching this step (if one applies, read it for the rest first
   folders and its file name, taken relative to the session's folder. On
   Windows a path matches whichever of `\` and `/` it is written with,
   with its drive as Git Bash writes it (`/c/`) too, and the session's
-  folder in any case; a program is its file name, and matches a memory
-  that writes it with `.exe` or without (`rg.exe` and `rg`). A script
-  run through its interpreter (`bash tools/release.sh`,
+  folder in any case. A memory's path matches on every platform whichever
+  of the two it is written with (`` `.\scripts\deploy.sh` `` is
+  `./scripts/deploy.sh`), unless the word holds a character no file name
+  holds (`a\|b`) or only escapes (`\n`). A program is its file name, and
+  matches a memory that writes it with `.exe` or without (`rg.exe` and
+  `rg`). A script run through its interpreter (`bash tools/release.sh`,
   `python3 tools/build.py`) is also matched as if the script ran alone,
   and a program run by its path matches a memory that writes it with or
   without `./`. Quoted text, such as a commit message, is no part of the

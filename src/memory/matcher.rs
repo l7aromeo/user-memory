@@ -1896,6 +1896,18 @@ mod tests {
         assert_eq!(longest, Some(passages::MAX_FLAGGED_SPAN_WORDS));
     }
 
+    /// A memory's span of a program by its Windows path with flags gives
+    /// the span the command does once the tool hook writes the command's
+    /// `\` as `/` (#323, #325).
+    #[test]
+    fn a_windows_program_with_flags_names_its_span_with_slashes() {
+        let memory = passages::anchors(r"Search with `C:\tools\rg.exe -U` here.");
+        let span = passages::flagged_span(&["c:/tools/rg.exe", "-U"]);
+        assert!(memory.contains(&span), "{memory:?}");
+        let command = of(Kind::Command, "C:/tools/rg.exe -U token src");
+        assert!(command.flagged_spans.contains(&span), "{command:?}");
+    }
+
     /// A shell reads `<` as a redirection wherever it stands outside
     /// quotes, so a command never repeats a memory's `<placeholder>`.
     #[test]

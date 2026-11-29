@@ -14,6 +14,7 @@ use super::{
     recall::{self, Call, Offer, State, Step, Use},
 };
 use crate::memory::{
+    WINDOWS_RESERVED,
     delivery_files::{self, Refreshed},
     hold::{self, HOLD_CHARS, HOLD_READ},
     matcher::{Action, Kind, Matched, Terms, Window, terms_of, word_spans},
@@ -800,10 +801,6 @@ fn relative_line(payload: &Value, line: &str) -> String {
     relative.push_str(&line[at..]);
     relative
 }
-
-/// The characters no Windows file name holds: a word with one is no path,
-/// so its `\` is left as written (`findstr "a\|b"`).
-const WINDOWS_RESERVED: [char; 6] = ['<', '>', '"', '|', '?', '*'];
 
 /// The session's folder, split as its platform splits a path. One that
 /// starts with a drive (`C:\`, `C:/`) or a share (`\\`) is a Windows

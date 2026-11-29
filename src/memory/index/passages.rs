@@ -11,7 +11,7 @@
 //! use only std, rust-stemmers and modules inside that mirror here, or that
 //! binary stops building (docs/dev/development.md).
 
-use std::{collections::BTreeSet, ops::Range};
+use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
 /// Longest passage, in characters, unless one sentence or code span is
 /// longer: about a paragraph, which delivery can show whole. A starting
@@ -325,19 +325,53 @@ pub(in crate::memory) fn flagged_span(words: &[&str]) -> String {
     span
 }
 
+/// The characters no Windows file name holds: a word with one is no path,
+/// so its `\` is left as written (`findstr "a\|b"`).
+pub(crate) const WINDOWS_RESERVED: [char; 6] = ['<', '>', '"', '|', '?', '*'];
+
+/// `word` with each `\` written `/` when it is a path written with
+/// Windows' separator (`.\scripts\deploy.sh`, `C:\tools\rg.exe`), as the
+/// tool hook writes a command's words on Windows, so a memory names a path
+/// whichever separator it writes (#323). Any other word stays as written: a
+/// pattern holding a character no file name holds (`a\|b`), escapes alone
+/// (`\n`, `\r\n`), or a word that is no path once written with `/`.
+fn separated(word: &str) -> Cow<'_, str> {
+    // Escapes alone (`\n`, `\r\n`, `\\`): one character after each `\`.
+    let escape = word.starts_with('\\')
+        && word
+            .split('\\')
+            .skip(1)
+            .all(|after| after.chars().count() <= 1);
+    if !word.contains('\\')
+        || word.contains(WINDOWS_RESERVED)
+        || escape
+        || !word.chars().any(char::is_alphanumeric)
+    {
+        return Cow::Borrowed(word);
+    }
+    let written = word.replace('\\', "/");
+    if path_like(&written) {
+        Cow::Owned(written)
+    } else {
+        Cow::Borrowed(word)
+    }
+}
+
 /// The literal anchors of `text`, lowercased: each code span's word, or a
 /// command's name with its next word when that is no flag (`git stash`,
 /// `ls` for `ls -la`), a program's span with its flags whole when no word
 /// follows them (see [`flagged_span`]), and every path- or
-/// identifier-shaped word.
+/// identifier-shaped word; a path is written with `/` whichever separator
+/// the text uses (see [`separated`]).
 pub(in crate::memory) fn anchors(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for span in code_spans(text) {
         let inner = text[span].trim_matches('`').trim();
-        let mut words = inner.split_whitespace();
+        let mut words = inner.split_whitespace().map(separated);
         let Some(first) = words.next() else {
             continue;
         };
+        let first = first.as_ref();
         let anchor = match words.next() {
             None => {
                 // A file alone is no program (`` `CHANGELOG.md` ``), though
@@ -351,12 +385,12 @@ pub(in crate::memory) fn anchors(text: &str) -> BTreeSet<String> {
             Some(flag) => {
                 // A word after the flags is read as the command's is
                 // (`bilby-sign --key release` names `bilby-sign release`).
-                let rest: Vec<&str> = words.collect();
+                let rest: Vec<Cow<'_, str>> = words.collect();
                 if let Some(word) = rest.iter().find(|w| word_after_flags(w)) {
                     found.insert(format!("{first} {word}").to_lowercase());
                 } else if rest.len() + 2 <= MAX_FLAGGED_SPAN_WORDS {
-                    let mut whole = vec![first, flag];
-                    whole.extend(rest);
+                    let mut whole = vec![first, flag.as_ref()];
+                    whole.extend(rest.iter().map(AsRef::as_ref));
                     found.insert(flagged_span(&whole));
                 }
                 first.to_owned()
@@ -364,8 +398,8 @@ pub(in crate::memory) fn anchors(text: &str) -> BTreeSet<String> {
         };
         found.insert(anchor.to_lowercase());
     }
-    for word in text.split_whitespace().map(trimmed) {
-        if path_like(word) || identifier(word) {
+    for word in text.split_whitespace().map(trimmed).map(separated) {
+        if path_like(&word) || identifier(&word) {
             found.insert(word.to_lowercase());
         }
     }
@@ -568,6 +602,44 @@ mod tests {
                 .any(|a| a.contains('3'))
         );
         assert!(anchors("Plain words, e.g. these, i.e. not files.").is_empty());
+    }
+
+    /// A path written with `\` is anchored as with `/`, as the tool hook
+    /// writes a command's on Windows (#323); a pattern, an escape and a
+    /// word that is no path keep their `\`.
+    #[test]
+    fn a_path_written_with_backslashes_is_anchored_with_slashes() {
+        for (text, path) in [
+            (
+                r"`.\scripts\deploy.sh` needs a token.",
+                "./scripts/deploy.sh",
+            ),
+            (r"Edit scripts\deploy.sh first.", "scripts/deploy.sh"),
+            (r"Run `C:\tools\rg.exe` here.", "c:/tools/rg.exe"),
+            (
+                r"Shares live under \\build\drops\nightly.",
+                "//build/drops/nightly",
+            ),
+            (r"Mixed `src\store/cache.py` too.", "src/store/cache.py"),
+        ] {
+            let found = anchors(text);
+            assert!(found.contains(path), "{text}: {found:?}");
+            assert!(!found.iter().any(|a| a.contains('\\')), "{text}: {found:?}");
+        }
+        assert!(anchors(r"Run `C:\tools\rg.exe` here.").contains(&bare_span("c:/tools/rg.exe")));
+        assert!(anchors(r"Run `bash .\deploy.sh` there.").contains("bash ./deploy.sh"));
+        for (text, kept) in [
+            (r#"Match both with `findstr "a\|b"`."#, None),
+            (r"Grep `a\|b` for either.", Some(r"a\|b")),
+            (r"End lines with `\n`, never `\r\n`.", Some(r"\n")),
+            (r"Split on `\t` only.", Some(r"\t")),
+        ] {
+            let found = anchors(text);
+            assert!(!found.iter().any(|a| a.contains('/')), "{text}: {found:?}");
+            if let Some(kept) = kept {
+                assert!(found.contains(kept), "{text}: {found:?}");
+            }
+        }
     }
 
     /// A span of the program alone names the program, and one with its
