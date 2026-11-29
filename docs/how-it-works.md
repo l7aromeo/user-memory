@@ -391,17 +391,22 @@ From user-memory, matching this step (if one applies, read it for the rest first
   `EOF`), which is text the command reads. A shell that runs one as its
   script (`bash <<'EOF'`) is the exception: its commands are matched as
   the line's own.
-- **A memory's targets:** a memory recorded with `applies_to` is pushed
-  at a command or a file only through its targets, and its text picks the
+- **A memory's targets:** a memory recorded with `applies_to` is pushed at
+  a command or a file only through its targets, and its text picks the
   passage shown. A `command` target is named when one command of the step
   holds its words in order: a placeholder (`<name>`, `$VAR`) takes one
-  word or one path name, the target's subcommand is the step's
-  (`git push` names `git -C . push origin`, not `git log push`), and a
-  program alone names every use of it. A `path` target is named by a step
-  on the file, or on anything under a folder target (`src/render/`). A
-  step its targets don't name never pushes it, whatever its text shares;
-  at a prompt, a task, a plan or a message it matches by its text as any
-  memory does.
+  word or one path name, the target's subcommand is the step's (`git push`
+  names `git -C . push origin`, not `git log push`), and a program alone
+  names every use of it. A `path` target is named by a step on the file,
+  or on anything under a folder target (`src/render/`), in a checkout of
+  the memory's project; a global memory's, in any checkout. The project is
+  the memory's as it is when the hooks next refresh, so `update --scope`
+  moves its targets with it. For now a step's path is read from the
+  session's folder, in the session's project when it has one alone; with
+  none or several, only global memories' path targets match it. A step its
+  targets don't name never pushes it, whatever its text shares; at a
+  prompt, a task, a plan or a message it matches by its text as any memory
+  does.
 - **What is pushed:** a passage that holds an anchor the step names (a
   command with its next word, a path, a code span) and matches the work of
   the last 30 steps well enough. A command's program name alone (`git`)

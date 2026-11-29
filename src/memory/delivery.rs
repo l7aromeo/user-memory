@@ -14,6 +14,7 @@ use crate::memory::index::{
     passages::SLOTS,
     stems::{Field, stamp, token},
 };
+use crate::memory::target;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params_from_iter};
 use std::{collections::HashMap, fmt, path::Path};
 
@@ -46,6 +47,16 @@ macro_rules! delivered {
     reason = "used by served_titles, which the delivery bench's mirror leaves out"
 )]
 pub(in crate::memory) use delivered;
+
+/// The project of the memory of the row `k` of `search_keys`, which its
+/// triggers keep as the memory's is now: its key for a project memory, null
+/// for a global one. What a path target's anchor is delivered with
+/// ([`target::delivered`]).
+macro_rules! project_of {
+    () => {
+        "CASE WHEN k.scope='project' THEN k.project END"
+    };
+}
 
 /// The first byte of a term's key: an anchor's sorts before a stem's.
 pub(in crate::memory) fn prefix(anchor: bool) -> u8 {
@@ -723,7 +734,9 @@ pub(crate) struct Overlay {
 /// The memories changed since a position that a scope can see, in key
 /// order: [`CANDIDATES`] for the ids in `?2`.
 const CHANGED_CANDIDATES: &str = concat!(
-    "SELECT k.key,m.id FROM search_keys k JOIN memories m ON m.id=k.id WHERE ",
+    "SELECT k.key,m.id,",
+    project_of!(),
+    " FROM search_keys k JOIN memories m ON m.id=k.id WHERE ",
     delivered!("m"),
     " AND m.id IN (SELECT value FROM json_each(?2)) ORDER BY k.key"
 );
@@ -741,8 +754,19 @@ pub(in crate::memory) fn json_array(items: &[String]) -> String {
 }
 
 /// The rows of the memory keyed `key` in the store's keyword index, with
-/// their terms.
+/// their terms, its path targets' anchors placed in its project as it is
+/// now ([`deliver_key`]).
 fn current_rows(conn: &Connection, key: i64) -> Result<Vec<Terms>, Error> {
+    let project: Option<String> = conn
+        .prepare_cached(concat!(
+            "SELECT ",
+            project_of!(),
+            " FROM search_keys k WHERE k.key=?1"
+        ))?
+        .query_row([key], |r| r.get(0))
+        .optional()?
+        .flatten();
+    let placed = token(&target::path_anchor_start());
     let mut statement = conn.prepare_cached(
         "SELECT rowid,category,title,type,body,anchors,start,length FROM search_words \
          WHERE rowid BETWEEN ?1 AND ?2 ORDER BY rowid",
@@ -763,6 +787,7 @@ fn current_rows(conn: &Connection, key: i64) -> Result<Vec<Terms>, Error> {
         }
         for token in column(r, 5)?.split_whitespace() {
             stored_key(true, token, &mut term, &mut raw);
+            deliver_key(&mut term, project.as_deref(), &placed);
             keys.push((term.clone(), Field::Body as u8));
         }
         rows.push(Terms {
@@ -1129,7 +1154,9 @@ impl View {
 /// The memories search may deliver in a scope ([`delivered`]), in key
 /// order.
 pub(in crate::memory) const CANDIDATES: &str = concat!(
-    "SELECT k.key,m.id FROM search_keys k JOIN memories m ON m.id=k.id WHERE ",
+    "SELECT k.key,m.id,",
+    project_of!(),
+    " FROM search_keys k JOIN memories m ON m.id=k.id WHERE ",
     delivered!("m"),
     " ORDER BY k.key"
 );
@@ -1167,12 +1194,15 @@ pub(crate) fn build(
     let scope = json_array(projects);
     let mut keys: HashMap<i64, usize, Fast> = HashMap::default();
     let mut ids: Vec<String> = Vec::new();
+    let mut projects_of: Vec<Option<String>> = Vec::new();
     let mut statement = conn.prepare(CANDIDATES)?;
     let mut found = statement.query(params_from_iter([scope]))?;
     while let Some(r) = found.next()? {
         keys.insert(r.get(0)?, ids.len());
         ids.push(r.get(1)?);
+        projects_of.push(r.get(2)?);
     }
+    let placed = token(&target::path_anchor_start());
     let mut built = Builder::default();
     let (mut key, mut raw) = (Vec::new(), Vec::new());
     let mut statement = conn.prepare(
@@ -1200,6 +1230,7 @@ pub(crate) fn build(
         }
         for token in column(r, 5)?.split_whitespace() {
             stored_key(true, token, &mut key, &mut raw);
+            deliver_key(&mut key, projects_of[m].as_deref(), &placed);
             built.term(&key, Field::Body)?;
         }
     }
@@ -1212,6 +1243,26 @@ pub(crate) fn build(
         dates: dates_of(&conn, &ids)?,
     };
     built.bytes(&header, ids.iter().map(String::as_str))
+}
+
+/// Rewrites `key`, an anchor's, as the delivery index holds it for a memory
+/// of `project` ([`target::delivered`]): only a path target's changes,
+/// whose key starts with `placed`, the token of
+/// [`target::path_anchor_start`]. The
+/// keyword index stores no project in it, since its triggers index a
+/// memory again when its text or targets change, not its scope or project:
+/// this joins in the project as `search_keys` holds it at each build.
+fn deliver_key(key: &mut Vec<u8>, project: Option<&str>, placed: &str) {
+    if !key[1..].starts_with(placed.as_bytes()) {
+        return;
+    }
+    let Ok(hex) = std::str::from_utf8(&key[1..]) else {
+        return;
+    };
+    let anchor = decode(hex);
+    let delivered = target::delivered(&anchor, project);
+    key.truncate(1);
+    key.extend(token(&delivered).into_bytes());
 }
 
 /// Text column `at` of `row` as stored, borrowed; empty when null.

@@ -19,6 +19,7 @@ use crate::memory::{
     hold::{self, HOLD_CHARS, HOLD_READ},
     matcher::{Action, Kind, Matched, Terms, Window, terms_of, word_spans},
     push,
+    target::Base,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
@@ -384,6 +385,22 @@ impl Session {
         );
     }
 
+    /// `terms` with each path a step touches in the session's project, when
+    /// its scope holds one alone, so a memory's path target is matched in
+    /// that project's tree (#326); else in a repository not known, where
+    /// only global memories' path targets are matched. Each path is read
+    /// from the session's folder: a project the session sees beside its
+    /// own, a folder in no repository, or a command that changes folder, is
+    /// not told apart yet.
+    fn placed(&self, mut terms: Terms) -> Terms {
+        if let [project] = self.projects.as_slice() {
+            for path in &mut terms.step_paths {
+                path.base = Base::Project(project.clone());
+            }
+        }
+        terms
+    }
+
     /// Adds an action of `kind` that gave `terms` to its agent context's
     /// window and returns the push of what it matches that the context was
     /// not shown in this stretch; none when nothing passes, or the hook
@@ -397,6 +414,7 @@ impl Session {
         terms: Terms,
         failed: bool,
     ) -> anyhow::Result<Option<String>> {
+        let terms = self.placed(terms);
         let mut state = State::open(&recall::path(&self.snapshot), self.deadline)?;
         let agent = payload["agent_id"].as_str().unwrap_or(recall::MAIN);
         let mut window = Window::default();
@@ -539,7 +557,7 @@ impl Session {
         for step in state.window(agent)? {
             window.push_terms(step.kind, step.terms, step.failed);
         }
-        window.push_terms(Kind::Command, terms, false);
+        window.push_terms(Kind::Command, self.placed(terms), false);
         let db = super::db_path();
         let Some(view) = delivery_files::open(self.remote.as_deref(), &db, &self.projects) else {
             return Ok(None);
