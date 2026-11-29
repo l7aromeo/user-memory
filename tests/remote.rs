@@ -5391,6 +5391,37 @@ fn delivery_files(home: &Path) -> Vec<std::path::PathBuf> {
     found
 }
 
+/// What `look` finds in `home` while this test holds every delivery lock
+/// there. Each file is written beside its name and renamed over it under
+/// the lock, so with the lock held no writer is halfway through one: a
+/// connector that just wrote one file of a step may still be writing the
+/// next. The locks go as soon as `look` returns, so no writer waits on the
+/// test longer than the look.
+fn at_rest<T>(home: &Path, look: impl FnOnce(&Path) -> T) -> T {
+    let mut held = Vec::new();
+    let mut dirs = vec![home.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if dir.ends_with("delivery") && path.extension().is_some_and(|e| e == "lock") {
+                let lock = fs::File::options()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                    .unwrap();
+                time::until("the delivery lock is let go", || lock.try_lock().is_ok());
+                held.push(lock);
+            }
+        }
+    }
+    assert!(!held.is_empty(), "no delivery lock in {}", home.display());
+    let found = look(home);
+    drop(held);
+    found
+}
+
 /// The delivery files under `home` holding `term`, in hex or as written.
 fn holding(home: &Path, term: &str) -> Vec<std::path::PathBuf> {
     let (hex, raw) = (hex(term), term.as_bytes().to_vec());
@@ -5503,7 +5534,7 @@ fn a_forget_on_the_server_leaves_a_client_s_delivery_files_within_a_poll() {
         "folded, not dropped"
     );
     assert!(
-        delivery_files(home)
+        at_rest(home, delivery_files)
             .iter()
             .all(|path| path.extension().unwrap() != "partial"),
         "no file left half written"
