@@ -346,6 +346,34 @@ CARRIED_SUBJECTS = [("pipeline", "runner", "artifact"), ("mirror", "snapshot", "
 # the place of.
 CARRIED_SEED = 299
 
+# Tasks whose prompt shares ordinary words with one memory, then run a
+# short command of a common program that the memory names only by the
+# program (#302): the memory's subject words, its program's code span, and
+# the command each task runs. No task needs the memory.
+SHORT_SUBJECTS = [("release", "bundle", "folder"), ("nightly", "export", "file"),
+                  ("report", "draft", "page"), ("build", "cache", "shard"),
+                  ("asset", "upload", "slot"), ("backup", "image", "volume"),
+                  ("crash", "dump", "trace"), ("config", "overlay", "layer")]
+SHORT_PROGRAMS = {"git": "`git -C <folder>`", "cargo": "`cargo --manifest-path <folder>`"}
+# Each short memory's own ordinary verbs, which its task's prompt shares
+# and no other memory of the shape does: what it does with the files, and
+# how it looks at them again.
+SHORT_VERBS = [("leave", "list"), ("store", "check"), ("hold", "scan"), ("park", "count"),
+               ("pin", "compare"), ("stage", "sort"), ("save", "review"), ("shelve", "inspect")]
+SHORT_COMMANDS = [("git tag", "tag"), ("git push", "push"), ("git -C . push", "push"),
+                  ("git -C . tag --quiet", "tag"), ("git commit -s", "commit"), ("cargo build", "build"),
+                  ("cargo --locked test", "test"), ("cargo test -q", "test")]
+SHORT_SEED = 302
+
+# Needed memories that name a command's program alone in a code span, the
+# subcommand in words or not at all (#302): a note on each git and cargo
+# command the work runs, needed at every run of it, and a rule on `cargo`,
+# needed at every cargo command. The report counts their needs apart, as
+# recall a rule on the program name alone could lose.
+PROGRAM_NOTE = "Before {doing} with `{program}`, {do}; otherwise it {failure}."
+PROGRAM_RULE = "Never run `cargo` while another session builds in the same target folder."
+PROGRAM_SEED = 3020
+
 # Share of a filler memory's words that are the world's common words.
 FILLER_COMMON_SHARE = 0.15
 
@@ -390,9 +418,11 @@ class World:
         self._essentials()
         self._merged()
         self._look_alikes()
+        self._program_named(seed)
         self._tasks()
         self._split_probes()
         self._carried(seed)
+        self._short(seed)
         self._filler()
         rng.shuffle(self.memories)
 
@@ -412,12 +442,13 @@ class World:
         return text[0].upper() + text[1:] if not text.startswith("`") else text
 
     def _memory(self, kind, memory_type, category, title, content, project, context="",
-                points=None, about=None, anchored=False):
+                points=None, about=None, anchored=False, rng=None):
         """A memory. Each point says what it is `about` (a subject such as
         ["command", "git", "tag"], or None) and whether it names that as
-        written, so an anchor can match (`anchored`)."""
+        written, so an anchor can match (`anchored`). Its id comes from
+        `rng`, the world's own by default."""
         memory = {
-            "id": str(uuid.UUID(int=self.rng.getrandbits(128), version=4)),
+            "id": str(uuid.UUID(int=(rng or self.rng).getrandbits(128), version=4)),
             "shape": kind, "type": memory_type, "category": category,
             "title": title[:scale.TITLE_CHARS].rstrip(), "content": content,
             "context": context, "scope": "project" if project else "global",
@@ -645,6 +676,59 @@ class World:
             self.tasks.append({"id": f"carried-{n}", "kind": "research", "project": PROJECT,
                                "session": n % SESSIONS, "unnamed": False, "actions": actions,
                                "needs": []})
+
+    def _program_named(self, seed):
+        """Needed memories naming only a command's program: a note on each
+        git and cargo command of the world, its subcommand in its own
+        words, and a global rule on `cargo`. Drawn after the look-alikes,
+        from a seed of their own, so the rest of the world is as before."""
+        rng = random.Random(seed + PROGRAM_SEED)
+        for program, sub in self.commands:
+            if program not in SHORT_PROGRAMS or not sub:
+                continue
+            text = PROGRAM_NOTE.format(doing=COMMANDS[(program, sub)][0], program=program,
+                                       do=rng.choice(DOS), failure=rng.choice(FAILURES))
+            m = self._memory("program note", rng.choice(["fact", "constraint"]), "tooling",
+                             f"{program} {sub}: {text.split(',')[1].strip()[:50]}", text, PROJECT,
+                             about=["command", program, sub], anchored=True, rng=rng)
+            m["points"][0]["program"] = True
+            self._need(("command", program, sub), m)
+        m = self._memory("rule", "preference", "workflow", PROGRAM_RULE.split(" while")[0],
+                         PROGRAM_RULE, "", about=["program", "cargo"], anchored=True, rng=rng)
+        m["points"][0]["program"] = True
+        for program, sub in self.commands:
+            if program == "cargo":
+                self._need(("rule", program, sub), m)
+
+    def _short(self, seed):
+        """Tasks whose prompt shares ordinary words with a memory, then run
+        a short command of the program the memory names alone, which says
+        nothing of what the memory is about: needed at none of them. The
+        world's notes on the command are needed there, as at any run."""
+        rng = random.Random(seed + SHORT_SEED)
+        for n, ((a, b, c), (line, sub), (verb, look)) in enumerate(
+                zip(SHORT_SUBJECTS, SHORT_COMMANDS, SHORT_VERBS)):
+            program = line.split()[0]
+            title = f"{verb.capitalize()} {a} {b} {c}s in their own folder"
+            text = (f"{verb.capitalize()} each {a} {b}'s {c}s in the folder it made them in, and {look} "
+                    f"them there with {SHORT_PROGRAMS[program]} rather than moving them.")
+            self._memory("short", "preference", "workflow", title, text, PROJECT,
+                         about=["work", "short"], anchored=True, rng=rng)
+            place = rng.choice(["notes", "drafts", "outputs", "logs"])
+            actions = [
+                {"kind": "prompt", "failed": False, "about": ["work", "research"],
+                 "text": f"{verb.capitalize()} the {place} folder as the last run made it and {look} it"},
+                {"kind": "command", "failed": False, "about": ["command", program, sub],
+                 "text": line},
+            ]
+            # What the world's notes and rules on the command are needed
+            # for, as at any run of it.
+            needs = []
+            for subject in ("command", "rule", "trap"):
+                self._needs_at(needs, 1, (subject, program, sub))
+            self.tasks.append({"id": f"short-{n}", "kind": "research", "project": PROJECT,
+                               "session": n % SESSIONS, "unnamed": False, "actions": actions,
+                               "needs": needs})
 
     # --- tasks ----------------------------------------------------------
 

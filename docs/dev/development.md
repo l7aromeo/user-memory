@@ -759,12 +759,16 @@ world from `evals/delivery/world.py`: a project's commands, files and
 components; notes, traps and lessons about them, with look-alikes about
 something else; busy commands with several notes each; rules; a project's
 essentials; long merged memories; filler from `evals/scale`'s vocabulary;
-and whole tasks of five kinds of work, each action with the memories it
-needs then. A stated share of actions spell their command or path another
-way (an alias, a wrapper, a flag before the subcommand, a path from the
-root, a script run by `./` or through its interpreter), run their command
-in a line with others (a chain or a pipe), or read their file in one shell
-command beside other files. It writes the memories into a throwaway store,
+notes and a rule that name a command's program alone in a code span
+(`` `git` ``, `` `cargo` ``); and whole tasks of five kinds of work, each
+action with the memories it needs then, beside tasks whose early steps or
+prompt share words with a memory that shares only its program with the
+command that follows (`carried`, `short`), which no task needs. A stated
+share of actions spell their command or path another way (an alias, a
+wrapper, a flag before the subcommand, a path from the root, a script run
+by `./` or through its interpreter), run their command in a line with
+others (a chain or a pipe), or read their file in one shell command beside
+other files. It writes the memories into a throwaway store,
 indexes them with `user-memory reindex`, builds the delivery index, runs
 every task through `user-memory-bench match` and reports what the bars
 deliver, at most three pushes an action (`evals/delivery/metrics.py`):
@@ -778,7 +782,9 @@ deliver, at most three pushes an action (`evals/delivery/metrics.py`):
   `python3`, with flags), each with its precision and recall;
 - holds, the commands they deny per task and per session, and failures;
 - why each missed need was missed: its memory holds no anchor, its anchor
-  matched nothing, or it matched below the bar.
+  matched nothing, or it matched below the bar;
+- the needs whose memory holds only the program name of their action,
+  found of needed by shape, with each one missed named by its task.
 
 Commands:
 
