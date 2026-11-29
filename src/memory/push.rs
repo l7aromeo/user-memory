@@ -89,19 +89,23 @@ const MORE: &str = " …";
 
 /// The line of a memory on a server's store, whose text the hook never
 /// reads: its [`mark`] and title, from the connector (#292). The title is
-/// quoted, so it is never read as the memory's text.
-fn titled(short: &str, mark: &str, title: &str) -> String {
+/// quoted, so it is never read as the memory's text. A hold shows the same
+/// line.
+pub(crate) fn titled(short: &str, mark: &str, title: &str) -> String {
     let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
     format!("- {short} {mark}\"{title}\"; {}", read_first!())
 }
 
-/// The [`mark`] of a memory of `source` and `memory_type`, as a server's
-/// titles give them: none for an inference, which no hook pushes.
-fn served_mark(source: &str, memory_type: &str) -> Option<&'static str> {
+/// Whose word a memory of `source` and `memory_type` is, as a server's
+/// titles give them: the user's own memory, an agent's note, or one that
+/// reads as the user's wish; none for an inference, which no hook pushes or
+/// holds. A title carries no status, so the user's rule is not told from
+/// their other memories, which a line marks alike.
+pub(crate) fn served_voice(source: &str, memory_type: &str) -> Option<Voice> {
     match source {
-        "explicit" => Some(mark(Voice::User)),
-        "observed" if reads_as_wish(memory_type) => Some(mark(Voice::Wish)),
-        "observed" => Some(mark(Voice::Note)),
+        "explicit" => Some(Voice::User),
+        "observed" if reads_as_wish(memory_type) => Some(Voice::Wish),
+        "observed" => Some(Voice::Note),
         _ => None,
     }
 }
@@ -172,10 +176,10 @@ pub(crate) fn lines(
                 let Some(named) = titles.get(&id) else {
                     continue;
                 };
-                let Some(mark) = served_mark(&named.source, &named.memory_type) else {
+                let Some(voice) = served_voice(&named.source, &named.memory_type) else {
                     continue;
                 };
-                (titled(short, mark, &named.title), true)
+                (titled(short, mark(voice), &named.title), true)
             }
             (None, _) => (format!("- {short} {POINTER}"), true),
         };

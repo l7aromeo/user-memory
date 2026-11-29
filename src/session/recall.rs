@@ -64,8 +64,10 @@ const WHOLE: i64 = -1;
 /// (#293), by its full id. It stops only later such lines of that memory
 /// in the stretch: the line holds no passage, so another passage's text,
 /// and a hold of one, still tell the agent what the line did not. On a
-/// local store the line comes only from a hook that ran out of time.
-const NAMED: i64 = -2;
+/// local store the line comes only from a hook that ran out of time. A
+/// hold on a server's store, whose line names the memory too, is held once
+/// by it.
+pub(super) const NAMED: i64 = -2;
 
 /// The state file's layout. An older one is upgraded in place, by running
 /// [`SCHEMA`] and setting this number, so a session that moves to a new

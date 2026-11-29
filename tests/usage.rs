@@ -303,11 +303,16 @@ impl Host {
 
     /// `POST /use` declaring a body of `length` bytes and sending `body`.
     fn post_declaring(&self, token: &str, length: usize, body: &str) -> (u16, String) {
+        self.post_to("use", token, length, body)
+    }
+
+    /// `POST /<route>` declaring a body of `length` bytes and sending `body`.
+    fn post_to(&self, route: &str, token: &str, length: usize, body: &str) -> (u16, String) {
         let mut socket = TcpStream::connect(&self.address).unwrap();
         socket.set_read_timeout(Some(STUCK)).unwrap();
         write!(
             socket,
-            "POST /use HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{body}",
+            "POST /{route} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{body}",
             self.address,
         )
         .unwrap();
@@ -570,6 +575,25 @@ fn use_is_refused_with_its_reason_and_writes_nothing() {
         )
     );
     assert!(host.rows().is_empty());
+}
+
+// `POST /stopped` answers the notes that hold no command to any token,
+// read-only ones too, as ids alone, and refuses a request it can't read or
+// one declared over its limit before reading it (#328).
+#[test]
+fn stopped_answers_any_token_and_refuses_what_it_can_t_read() {
+    let host = Host::start(&[]);
+    host.record("Run the fast tests first", None);
+    for token in [SHARED.to_owned(), host.reader()] {
+        let (status, reply) = host.post_to("stopped", &token, 2, "{}");
+        assert_eq!((status, reply.as_str()), (200, r#"{"stopped":[]}"#));
+    }
+    let (status, reply) = host.post_to("stopped", SHARED, 9, "{not json");
+    assert_eq!(status, 400, "{reply}");
+    assert!(reply.starts_with("Malformed stopped request"), "{reply}");
+    let (status, reply) = host.post_to("stopped", SHARED, 2 * 1024, "");
+    assert_eq!(status, 413, "{reply}");
+    assert_eq!(reply, "A stopped request is limited to 1 KiB");
 }
 
 /// The 8-character ids an index lists, in its order.

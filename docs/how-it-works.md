@@ -491,9 +491,35 @@ line, as in a push.
   again, confirm the note or change it; a new title alone doesn't. The
   user's rules and other stated memories never stop holding.
 - **When in doubt, it runs:** an error, a session with no state, or a
-  hold past its 250 ms lets the command run. A memory server's store
-  holds nothing back: a hold shows the passage and whose word it is, and
-  only this machine's store gives the hook those.
+  hold past its 250 ms lets the command run.
+
+On a memory server's store the hook has no text, so a hold names each
+memory as a push there does, by its title from the connector, with an
+agent's note marked as one, under one opening:
+
+```output
+Held back once by user-memory to show what matches this command before it runs (not an error, and not the user's refusal):
+- e0000006 An agent's note: "cargo zigbuild needs Zig 0.14"; if it applies, read it first
+An agent's note is not the user's rule: weigh it. If the command keeps to it, run the same command again; it will not be held again.
+```
+
+- **Once per memory:** a memory holds each agent once in a stretch,
+  whichever of its passages the command names, and not at all once a
+  push or a hold named it there; the push after the command leaves it
+  out.
+- **Whose word:** the weighing sentence comes only when an agent's note
+  is among the lines, and with several lines the end reads "keeps to
+  them". An agent's note of a rule's type and an inference never hold, as
+  their titles say.
+- **No title in time:** a line names the id alone,
+  `- e0000006 matches this step; if it applies, read it first`, and says
+  nothing of whose word it is. The lookup waits at most 25 ms within the
+  hold's 250 ms; one that ends past them lets the command run.
+- **Outcome and stopped notes:** the outcome reaches the server with the
+  session's use, at the next prompt or session start, and session start
+  asks the server which notes stopped holding (`POST /stopped`). A server
+  released before it answers no such route, so there every note keeps
+  holding; upgrade a server with its clients.
 
 ### After compaction
 

@@ -393,7 +393,9 @@ pub async fn start(
         .flatten()
     };
     // The use this session, or on a startup others, left unsent (#123),
-    // beside the index and before recall's state starts anew.
+    // beside the index and before recall's state starts anew. On a server
+    // the stopped notes are asked after it, as a local store reads them
+    // after its flush, so a hold this flush settles counts.
     let remote = setup::configured_remote().ok().flatten();
     let send_use = async {
         let (client, payload) = client.zip(payload.as_deref())?;
@@ -409,9 +411,14 @@ pub async fn start(
             until,
         )
         .await;
-        Some(())
+        let connection = remote.as_ref()?;
+        let until = (tokio::time::Instant::now() + crate::remote::HOOK_CALL_WAIT).min(deadline);
+        tokio::time::timeout_at(until, connection.stopped())
+            .await
+            .ok()
+            .flatten()
     };
-    let (seen, index, versions, _, _) = tokio::join!(
+    let (seen, index, versions, _, stopped) = tokio::join!(
         tokio::time::timeout_at(deadline, snapshot),
         tokio::time::timeout_at(deadline, start_index(&looking, client, context_limit)),
         tokio::time::timeout_at(deadline, version_line()),
@@ -437,11 +444,12 @@ pub async fn start(
             + deadline.saturating_duration_since(tokio::time::Instant::now());
         // The origin stays with the state, so a later startup's sweep sends
         // this session's use under it.
-        // The notes agents kept running past hold no more (#118): only this
-        // machine's store holds a command.
-        let stopped = match setup::configured_remote().ok().flatten() {
+        // The notes agents kept running past hold no more (#118), from the
+        // store or the server's; a server released before `/stopped` gives
+        // none, so every note keeps holding.
+        let stopped = match &remote {
             None => memory::stopped_holds(&db_path()).unwrap_or_default(),
-            Some(_) => Vec::new(),
+            Some(_) => stopped.unwrap_or_default(),
         };
         let _ = recall::State::start(&recall::path(&snapshot), source, &whole, until).and_then(
             |mut state| {
