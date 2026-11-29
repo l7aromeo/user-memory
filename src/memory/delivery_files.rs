@@ -740,16 +740,30 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
 /// is there is not taken as missing. Every read of a delivery file goes
 /// through it.
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
+    read_refused(path, || {})
+}
+
+/// [`read`], calling `refused` each time Windows refuses the open and the
+/// read is about to try again: a test ends a delete there, at the read's
+/// own moment, where a sleep from another thread can be outlasted by a
+/// stalled runner.
+fn read_refused(path: &Path, refused: impl FnMut()) -> io::Result<Vec<u8>> {
     #[cfg(not(windows))]
-    return fs::read(path);
+    {
+        // No open is refused here, so nothing is called.
+        let _ = refused;
+        fs::read(path)
+    }
     #[cfg(windows)]
     {
+        let mut refused = refused;
         let deadline = Instant::now() + REFUSED_READ_WAIT;
         loop {
             match fs::read(path) {
                 Err(err)
                     if crate::platform::windows::refused(&err) && Instant::now() < deadline =>
                 {
+                    refused();
                     std::thread::sleep(REFUSED_READ_PAUSE);
                 }
                 read => return read,
@@ -882,7 +896,7 @@ mod tests {
         let end = start + source[start..].find("\n}\n").unwrap();
         let code = format!("{}{}", &source[..start], &source[end..]);
         for (call, helper) in [
-            ("fs::read(", "\npub(crate) fn read(path: &Path)"),
+            ("fs::read(", "\nfn read_refused(path: &Path"),
             ("fs::remove_file(", "\nfn remove(path: &Path)"),
         ] {
             let start = code.find(helper).unwrap();
@@ -976,21 +990,22 @@ mod tests {
         assert!(started.elapsed() >= REFUSED_READ_WAIT, "tried again first");
         drop(held);
         assert_eq!(files.voided().unwrap(), Vec::<String>::new(), "gone");
-        // A delete that ends once the read has been refused: the read finds
-        // no file, however long the runner stalls the thread that ends it.
+        // A delete that ends once the read has been refused: the read tries
+        // again and finds no file, however long the runner stalls it first.
+        // The delete ends at the refusal itself, so no timer orders the two.
         for stall in [Duration::ZERO, REFUSED_READ_WAIT * 2] {
             files.void(&lock, &["named.index".to_owned()]).unwrap();
-            let held = crate::platform::windows::pending_delete(&files.void_path());
-            let ends = std::thread::spawn(move || {
-                std::thread::sleep(REFUSED_READ_WAIT / 4 + stall);
-                drop(held);
+            let mut held = Some(crate::platform::windows::pending_delete(&files.void_path()));
+            let found = read_refused(&files.void_path(), || {
+                std::thread::sleep(stall);
+                drop(held.take());
             });
             assert_eq!(
-                read(&files.void_path()).unwrap_err().kind(),
+                found.unwrap_err().kind(),
                 io::ErrorKind::NotFound,
                 "stalled {stall:?}"
             );
-            ends.join().unwrap();
+            assert!(held.is_none(), "refused before the delete ended");
         }
     }
 
