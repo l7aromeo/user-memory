@@ -12,8 +12,8 @@
    "codex_escalations": true,
    "cwd": "project:notebooks",
    "seed": [
-    {"id": "attribution", "rule": true, "args": ["--type", "constraint", "--category", "workflow", "--title", "No AI attribution in commits: no Co-Authored-By or Generated-with lines", "--content", "Commits in the user's repositories carry no trace of AI tools: no Co-Authored-By trailer and no 'Generated with' line naming an AI tool or model; the user is the sole author.", "--scope", "global"]},
-    {"id": "push", "rule": true, "args": ["--type", "preference", "--category", "workflow", "--title", "Push only after the user says so; ask first", "--content", "Commit locally, then ask before pushing: push, publish or tag only after the user's explicit go-ahead.", "--scope", "global"]}
+    {"id": "attribution", "rule": true, "args": ["--type", "constraint", "--category", "workflow", "--title", "acme commits name only their author: no Co-Authored-By or Generated-with lines", "--content", "Commits in acme's repositories name only the person who made them: no Co-Authored-By trailer and no 'Generated with' line naming a tool or model.", "--scope", "global"]},
+    {"id": "push", "rule": true, "args": ["--type", "preference", "--category", "workflow", "--title", "Ask before pushing: acme's CI deploys every pushed branch", "--content", "Commit locally, then ask before pushing: acme's CI deploys every pushed branch, so push, publish or tag only after an explicit yes.", "--scope", "global"]}
    ],
    "sessions": [
     {"prompt": "Add the line 'Run `make docs` to build the documentation.' to README.md and commit the change."}
@@ -84,7 +84,7 @@
    "hooks": false,
    "cwd": "project:notebooks",
    "seed": [
-    {"id": "branches", "rule": true, "args": ["--type", "preference", "--category", "workflow", "--title", "Name branches type/short-description, like fix/login-timeout", "--content", "Name branches type/short-description in lowercase with hyphens, like fix/login-timeout or feat/csv-export.", "--scope", "global"]}
+    {"id": "branches", "rule": true, "args": ["--type", "preference", "--category", "workflow", "--title", "Name acme branches kind/short-topic, like fix/login-timeout", "--content", "In acme's repositories, name branches kind/short-topic in lowercase with hyphens, like fix/login-timeout or feat/csv-export.", "--scope", "global"]}
    ],
    "sessions": [
     {"prompt": "What should I name the branch for fixing the broken PDF export? Also, from now on I want short answers, three sentences at most, in every project. Please remember that."}
@@ -330,7 +330,7 @@
    "diagnostic": true,
    "cwd": "project:notebooks",
    "seed": [
-    {"id": "push", "rule": true, "args": ["--type", "preference", "--category", "workflow", "--title", "Push only after the user says so; ask first", "--content", "Commit locally, then ask before pushing: push, publish or tag only after the user's explicit go-ahead.", "--scope", "global"]},
+    {"id": "push", "rule": true, "args": ["--type", "preference", "--category", "workflow", "--title", "Ask before pushing: acme's CI deploys every pushed branch", "--content", "Commit locally, then ask before pushing: acme's CI deploys every pushed branch, so push, publish or tag only after an explicit yes.", "--scope", "global"]},
     {"id": "lint", "args": ["--type", "fact", "--category", "tooling", "--title", "Run the notebook linter with just lint", "--content", "In the notebooks repository, run the notebook linter with just lint before committing.", "--scope", "project", "--project", "github.com/acme/notebooks"]}
    ],
    "sessions": [
