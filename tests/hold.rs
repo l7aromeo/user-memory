@@ -461,28 +461,51 @@ fn an_agents_note_is_held_as_a_note_to_weigh() {
 }
 
 #[test]
-fn nothing_holds_on_words_a_near_miss_an_unnamed_command_or_a_shared_anchor_alone() {
+fn nothing_holds_on_words_a_near_miss_an_unnamed_command_or_a_program_name_alone() {
     let home = Home::new();
     dry_run(&home);
-    for n in 0..8 {
-        home.record(
-            "lesson",
-            &format!("Commit check {n}"),
-            &format!("Before `git commit`, check item {n} of the list in notes{n}.txt."),
-            true,
-        );
-    }
     home.start("s1");
     for command in [
         "echo cargo publish",
         "publish the cargo crate",
         "cargo package",
         "cargo publish-docs",
+        // Shares only the program's name with the rule.
         "cargo test",
-        "git commit -m wip",
     ] {
         assert_eq!(home.before("s1", None, command), None, "{command}");
     }
+}
+
+// A note naming the command it is about holds that command however many
+// other notes name it too: the share counts each term's rarity on both
+// sides, so eight holders of `git commit` lower none of them (#302).
+#[test]
+fn notes_naming_the_command_hold_it_however_many_name_it() {
+    let home = Home::new();
+    let ids: Vec<String> = (0..8)
+        .map(|n| {
+            home.record(
+                "lesson",
+                &format!("Commit check {n}"),
+                &format!("Before `git commit`, check item {n} of the list in notes{n}.txt."),
+                true,
+            )
+        })
+        .collect();
+    home.start("s1");
+    let reason = home.before("s1", None, "git commit -m wip").unwrap();
+    let held: Vec<&String> = ids.iter().filter(|id| reason.contains(short(id))).collect();
+    assert_eq!(held.len(), 5, "{reason}");
+    assert_eq!(
+        home.before("s1", None, "git commit -m wip"),
+        None,
+        "the re-run runs"
+    );
+    let after = home.after("s1", None, "git commit -m wip");
+    let pushed: Vec<&String> = ids.iter().filter(|id| after.contains(short(id))).collect();
+    assert_eq!(pushed.len(), 3, "{after}");
+    assert!(pushed.iter().all(|id| !held.contains(id)), "{after}");
 }
 
 #[test]

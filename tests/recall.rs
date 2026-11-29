@@ -706,6 +706,82 @@ fn a_file_a_command_redirects_to_or_from_is_a_step_on_it_whatever_the_program() 
 }
 
 #[test]
+fn a_memory_sharing_only_the_program_with_a_short_command_is_not_pushed_after_it() {
+    let home = Home::new();
+    // Shares only `git` with the commands below.
+    let carried = home.record(
+        "Pipeline runner artifacts stay where the runner wrote them",
+        "Keep each pipeline runner's artifacts where the runner wrote them, and read them back with `git -C <folder>` rather than copying them out.",
+        &[],
+    );
+    home.record(
+        "git status shows the branch first",
+        "`git status --short` lists changes.",
+        &[],
+    );
+    // A prompt that shares only ordinary words with it doesn't make it
+    // about the command.
+    home.start("asked", "startup");
+    home.prompt(
+        "asked",
+        "Keep the release folder as it was written and read it back",
+    );
+    let asked = home.run("asked", "git tag");
+    assert!(!asked.contains(short(&carried)), "{asked}");
+    home.start("alone", "startup");
+    let alone = home.run("alone", "git -C . tag --quiet");
+    assert!(!alone.contains(short(&carried)), "{alone}");
+}
+
+// A memory that names the program with its own arguments still comes
+// after the command whose subcommand it names in words.
+#[test]
+fn a_memory_naming_the_program_and_the_subcommand_in_words_is_pushed_after_it() {
+    let home = Home::new();
+    let pushing = home.record(
+        "Push from the release folder",
+        "Push with `git -C <repo>` from the release folder to origin; pushing from a subfolder leaves the tags behind.",
+        &[],
+    );
+    home.record(
+        "git status shows the branch first",
+        "`git status --short` lists changes.",
+        &[],
+    );
+    home.start("s", "startup");
+    let pushed = home.run("s", "git push origin --tags");
+    assert!(pushed.contains(short(&pushing)), "{pushed}");
+    home.start("t", "startup");
+    let fetched = home.run("t", "git fetch origin --tags");
+    assert!(!fetched.contains(short(&pushing)), "{fetched}");
+}
+
+#[test]
+fn a_memory_naming_a_short_command_is_pushed_after_it_beside_one_naming_its_program() {
+    let home = Home::new();
+    // The one memory that holds `git` alone, which makes the program name
+    // rare in this store.
+    home.record(
+        "Pipeline runner artifacts stay where the runner wrote them",
+        "Keep each pipeline runner's artifacts where the runner wrote them, and read them back with `git -C <folder>` rather than copying them out.",
+        &[],
+    );
+    let tag = home.record(
+        "Release tags are signed",
+        "Sign every release tag: `git tag -s v1.2.0` from main, never from a branch.",
+        &[],
+    );
+    home.record(
+        "git status shows the branch first",
+        "`git status --short` lists changes.",
+        &[],
+    );
+    home.start("s", "startup");
+    let pushed = home.run("s", "git -C . tag --quiet");
+    assert!(pushed.contains(short(&tag)), "{pushed}");
+}
+
+#[test]
 fn a_file_read_through_the_shell_reaches_what_a_read_of_it_reaches() {
     let home = Home::new();
     let store = home.record(

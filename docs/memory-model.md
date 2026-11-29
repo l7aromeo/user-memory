@@ -346,7 +346,12 @@ passages are worked out again whenever the memory is indexed.
   of the memory, so a passage is found with its subject.
 - A passage's anchors match only as written: code spans, words shaped like
   a path or file name, identifiers (`snake_case`, `a::b`, `camelCase`), and
-  a command's name with its next word unless that is a flag (`git stash`).
+  a command's name with its next word unless that is a flag (`git stash`),
+  or with the first word after its flags (`git -C <repo> push` names
+  `git push`, as the command does). A code span holding a program alone
+  (`` `cargo` ``) names the program itself, which a step's program name
+  reaches on its own; a span with the program's own arguments
+  (`` `git -C <folder>` ``) names one use of it.
 - The [keyword index](storage.md#the-keyword-index) keeps each passage's
   place in the text and its stems and anchors, never its text.
 - During a task, the hooks push the passage that matches a step, with
