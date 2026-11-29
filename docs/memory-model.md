@@ -395,6 +395,11 @@ passages are worked out again whenever the memory is indexed.
   (`bun --env-file=.env.deploy run deploy`). A placeholder such as
   `<folder>` stands for no value a step writes, so `` `git -C <folder>` ``
   reaches no step on the program's name.
+- A memory's targets (`applies_to`) are not anchors of its text: at a
+  command or a file they decide whether the memory comes at all, its
+  placeholders each standing for one word or one path name, and its text
+  then picks the passage ([what is pushed](how-it-works.md#recall-during-the-task)).
+  A memory without targets is matched by its text alone.
 - The [keyword index](storage.md#the-keyword-index) keeps each passage's
   place in the text and its stems and anchors, never its text.
 - During a task, the hooks push the passage that matches a step, with

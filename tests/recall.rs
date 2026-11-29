@@ -944,6 +944,93 @@ fn a_windows_path_read_through_the_shell_reaches_what_a_read_of_it_reaches() {
     assert_eq!(other, "");
 }
 
+// A memory with targets comes at a command or a file only through them,
+// with no word of the step in its text, and an update of its targets alone
+// moves where it comes (#326).
+#[test]
+fn a_memory_with_targets_comes_at_a_command_or_file_only_through_them() {
+    let home = Home::new();
+    let branches = home.record(
+        "Tile branches start from the release line",
+        "Cut every tile branch from the release line, never from a teammate's branch.",
+        &["--applies-to-command", "git switch -c"],
+    );
+    let pushing = home.record(
+        "Status before pushing",
+        "Run `git status --short` before every push.",
+        &["--applies-to-command", "git push"],
+    );
+    let status = home.record(
+        "Status shows changes",
+        "Run `git status --short` to see the changes.",
+        &[],
+    );
+    let render = home.record(
+        "Render edits need the slow check",
+        "Edits here need the slow render check job.",
+        &["--applies-to-path", "src/render/"],
+    );
+    let memories = [&branches, &pushing, &status, &render];
+    let pushed = |session: &str, step: Step| -> Vec<&String> {
+        home.start(session, "startup");
+        let out = match step {
+            Step::Run(line) => home.run(session, line),
+            Step::Read(path) => home.call(
+                session,
+                None,
+                "Read",
+                json!({"file_path": home.path().join(path)}),
+                json!({}),
+            ),
+        };
+        memories
+            .into_iter()
+            .filter(|id| out.contains(short(id)))
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    for (n, (step, expected)) in [
+        (
+            Step::Run("git switch -c feat/tiles origin/main"),
+            vec![&branches],
+        ),
+        (Step::Run("git status --short"), vec![&status]),
+        (Step::Run("git -C . push origin main"), vec![&pushing]),
+        (Step::Run("git log push"), vec![]),
+        (Step::Read("src/render/tiles.rs"), vec![&render]),
+        (Step::Run("sed -n 1,40p src/render/tiles.rs"), vec![&render]),
+        (Step::Read("src/parser.rs"), vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let got = pushed(&format!("s{n}"), step);
+        if got != expected {
+            wrong.push((step, got));
+        }
+    }
+    assert!(wrong.is_empty(), "wrong after {wrong:?}");
+    let out = home
+        .command(&["update", &branches, "--applies-to-command", "git rebase"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        pushed("u1", Step::Run("git switch -c feat/x origin/main")),
+        [] as [&String; 0]
+    );
+    assert_eq!(
+        pushed("u2", Step::Run("git rebase origin/main")),
+        [&branches]
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Run(&'static str),
+    Read(&'static str),
+}
+
 // A memory names a path whichever separator it writes, as a command does
 // on Windows (#323).
 #[test]

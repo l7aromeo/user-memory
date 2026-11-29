@@ -21,6 +21,7 @@ use crate::memory::index::{
     stems::{Field, Stems, token},
     weights::{ANCHOR_WEIGHT, rarity, weight},
 };
+use crate::memory::target::{self, Pattern, StepUse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 
@@ -315,6 +316,11 @@ pub(crate) struct Terms {
     /// names this use of the program, never scored (#325). Kept, as
     /// `parts`, for the action that fires.
     pub(crate) flagged_spans: BTreeSet<String>,
+    /// Each use of a program the line makes, one per command, and each
+    /// path a step on it touches: what a memory's targets are matched
+    /// against (#326). Kept, as `parts`, for the action that fires.
+    pub(crate) uses: Vec<StepUse>,
+    pub(crate) places: Vec<String>,
 }
 
 impl Terms {
@@ -671,10 +677,17 @@ fn command_terms(line: &str, stems: &mut Stems, terms: &mut Terms) {
         for file in &files {
             file_part(file, stems, terms);
         }
+        terms.places.extend(files.iter().cloned());
         let Some(start) = program_start(&words) else {
             continue;
         };
         let (program, args) = (words[start].as_str(), &words[start + 1..]);
+        terms.uses.extend(target::step_use(&words));
+        terms.places.extend(
+            args.iter()
+                .filter(|arg| !arg.starts_with('-') && passages::path_like(arg))
+                .cloned(),
+        );
         let name = program_name(program);
         if SHELL_TESTS.contains(&name.as_str()) {
             for file in tested_files(args) {
@@ -693,6 +706,7 @@ fn command_terms(line: &str, stems: &mut Stems, terms: &mut Terms) {
         {
             // The script as if it ran alone, beside the interpreter's own
             // part, so a note on either matches as before.
+            terms.uses.extend(target::step_use(&args[at..]));
             part_terms(
                 &args[at],
                 args[at + 1..].iter().map(String::as_str),
@@ -940,7 +954,7 @@ fn root(joined: &[usize], mut p: usize) -> usize {
 
 /// Whether a command's argument is a word a subcommand could be: it starts
 /// with a letter and holds no space, so no flag, path or quoted message.
-fn word_argument(arg: &str) -> bool {
+pub(in crate::memory) fn word_argument(arg: &str) -> bool {
     arg.starts_with(|c: char| c.is_ascii_alphabetic())
         && !arg.contains(char::is_whitespace)
         && !assignment(arg)
@@ -985,6 +999,7 @@ pub(in crate::memory) fn terms(action: &Action, stems: &mut Stems) -> Terms {
         Kind::File => {
             for path in action.text.lines() {
                 file_terms(path, stems, &mut terms);
+                terms.places.push(path.trim().to_owned());
             }
         }
         Kind::Prompt | Kind::Task | Kind::Plan | Kind::Message | Kind::Search => {
@@ -1152,6 +1167,13 @@ pub(crate) struct Matched {
     /// command's program, such as `git` (#302); the delivery bench counts
     /// these needs apart.
     pub(crate) program_only: bool,
+    /// One of its targets names the command or file that fired (#326): it
+    /// passes the bars after it, whatever the share, as a target is the
+    /// recording agent's own word that the memory is needed there.
+    pub(crate) by_target: bool,
+    /// One of its command targets names the command that fired, which it
+    /// may hold; a path target only pushes, as a file's step does.
+    pub(crate) held_by_target: bool,
 }
 
 impl Matched {
@@ -1159,18 +1181,19 @@ impl Matched {
     /// [`COMMAND_PUSH_BAR`] after a command or [`PUSH_BAR`] after anything
     /// else. Stems alone never push.
     pub(crate) fn push(&self) -> bool {
-        self.fired && self.anchored && self.passes(COMMAND_PUSH_BAR, PUSH_BAR)
+        self.fired && (self.by_target || self.anchored && self.passes(COMMAND_PUSH_BAR, PUSH_BAR))
     }
     /// Pushed after a failed action: an anchor of it, and past
     /// [`COMMAND_FAILURE_BAR`] or [`FAILURE_BAR`]. Stems alone never push
     /// after a failure: they made three wrong pushes for each right one.
     pub(crate) fn failure(&self) -> bool {
-        self.failed && self.anchored && self.passes(COMMAND_FAILURE_BAR, FAILURE_BAR)
+        self.failed
+            && (self.by_target || self.anchored && self.passes(COMMAND_FAILURE_BAR, FAILURE_BAR))
     }
     /// Holds the command: one of its anchors, and past [`HOLD_BAR`].
     /// Stems alone never hold.
     pub(crate) fn hold(&self) -> bool {
-        self.command && self.share >= HOLD_BAR
+        self.held_by_target || self.command && self.share >= HOLD_BAR
     }
     /// Past `command` on the share after a command, else past `other` on
     /// the mixed score.
@@ -1266,6 +1289,9 @@ trait Lookup {
     fn postings(&self, key: &[u8]) -> Result<Option<Found>, Error>;
     /// The first passage row of memory `m`.
     fn first_passage(&self, m: u32) -> Result<Option<Row>, Error>;
+    /// Each key that starts with `prefix`, with its rows as
+    /// [`Lookup::postings`] gives them.
+    fn prefixed(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Found)>, Error>;
 }
 
 impl Lookup for DeliveryIndex {
@@ -1277,6 +1303,30 @@ impl Lookup for DeliveryIndex {
     }
     fn first_passage(&self, m: u32) -> Result<Option<Row>, Error> {
         DeliveryIndex::first_passage(self, m)
+    }
+    fn prefixed(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Found)>, Error> {
+        // The directory is sorted by key: the first key at or past the
+        // prefix, then each key that starts with it.
+        let (mut low, mut high) = (0, self.entries);
+        while low < high {
+            let mid = (low + high) / 2;
+            if self.entry(mid)?.0 < prefix {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        let mut found = Vec::new();
+        for e in low..self.entries {
+            let key = self.entry(e)?.0.to_vec();
+            if !key.starts_with(prefix) {
+                break;
+            }
+            if let Some(rows) = DeliveryIndex::postings(self, &key)? {
+                found.push((key, rows));
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -1339,6 +1389,22 @@ impl Lookup for Joined<'_> {
             memory: self.shifted(row.memory),
             ..row
         }))
+    }
+    fn prefixed(&self, prefix: &[u8]) -> Result<Vec<(Vec<u8>, Found)>, Error> {
+        let keys: BTreeSet<Vec<u8>> = self
+            .base
+            .prefixed(prefix)?
+            .into_iter()
+            .chain(self.overlay.prefixed(prefix)?)
+            .map(|(key, _)| key)
+            .collect();
+        let mut found = Vec::with_capacity(keys.len());
+        for key in keys {
+            if let Some(rows) = self.postings(&key)? {
+                found.push((key, rows));
+            }
+        }
+        Ok(found)
     }
 }
 
@@ -1532,6 +1598,7 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             }
         }
     }
+    let reach = reached(source, window)?;
     // What the action that fired could score at most, as a whole and by
     // part: each of its terms once as text, a term no memory holds as rare
     // as one memory's, and each path it names once (see `Terms::paths`),
@@ -1654,8 +1721,17 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             }
         }
     }
+    // A memory a target reaches is matched with no term of the step in it.
+    for &memory in &reach.eligible {
+        found.entry(memory).or_default();
+    }
+    let action_failed = window.actions.back().is_some_and(|(_, _, failed)| *failed);
     let mut matched = Vec::with_capacity(found.len());
     for (memory, hits) in found {
+        if reach.targeted.contains(&memory) && !reach.eligible.contains(&memory) {
+            continue;
+        }
+        let by_target = reach.eligible.contains(&memory);
         let best = hits
             .passages
             .values()
@@ -1712,17 +1788,113 @@ fn ranked(source: &impl Lookup, window: &Window) -> Result<Vec<Matched>, Error> 
             } else {
                 0.0
             },
-            fired: flags.fired,
-            failed: flags.failed,
+            fired: flags.fired || by_target,
+            failed: flags.failed || (by_target && action_failed),
             anchored: flags.anchored && named,
             command: flags.command && !read_only && named,
             on_command: on_command && !read_only,
             fewest: flags.fewest,
             program_only,
+            by_target,
+            held_by_target: reach.holding.contains(&memory),
         });
     }
     matched.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.memory.cmp(&b.memory)));
     Ok(matched)
+}
+
+/// What a memory's targets make of the action that fired (#326): at a
+/// command or a file, every memory with targets, those a target names the
+/// step in, and those a command target names it in. Empty at every other
+/// action, where a memory with targets matches by its text as any other.
+#[derive(Default)]
+struct Reach {
+    targeted: HashSet<u32>,
+    eligible: HashSet<u32>,
+    holding: HashSet<u32>,
+}
+
+/// The targets the action that fired reaches, looked up by each program it
+/// runs and each first name of a path it touches, never scored: a target
+/// gives no term to the step's share or to what it could score.
+fn reached(source: &impl Lookup, window: &Window) -> Result<Reach, Error> {
+    let mut reach = Reach::default();
+    let Some((Kind::Command | Kind::File, terms, _)) = window.actions.back() else {
+        return Ok(reach);
+    };
+    if let Some(Found { rows, .. }) = source.postings(&key(true, &target::targeted()))? {
+        reach
+            .targeted
+            .extend(rows.iter().map(|(row, _)| row.memory));
+    }
+    if reach.targeted.is_empty() {
+        return Ok(reach);
+    }
+    let programs: BTreeSet<&str> = terms
+        .uses
+        .iter()
+        .map(|used| used.program.as_str())
+        .collect();
+    for program in programs {
+        for (anchor, found) in source.prefixed(&key(true, &target::command_key(program)))? {
+            let Some(Pattern::Use(used)) = anchor_text(&anchor)
+                .and_then(|text| target::from_anchor(&text))
+                .and_then(|target| target::pattern(&target))
+            else {
+                continue;
+            };
+            if terms.uses.iter().any(|step| target::contains(&used, step)) {
+                let memories = found.rows.iter().map(|(row, _)| row.memory);
+                reach.eligible.extend(memories.clone());
+                reach.holding.extend(memories);
+            }
+        }
+    }
+    let firsts: BTreeSet<&str> = terms
+        .places
+        .iter()
+        .filter_map(|path| {
+            path.split('/')
+                .find(|name| !name.is_empty() && *name != ".")
+        })
+        .chain([""])
+        .collect();
+    for first in firsts {
+        for (anchor, found) in source.prefixed(&key(true, &target::path_key(first)))? {
+            let Some(Pattern::Place(place)) = anchor_text(&anchor)
+                .and_then(|text| target::from_anchor(&text))
+                .and_then(|target| target::pattern(&target))
+            else {
+                continue;
+            };
+            if terms.places.iter().any(|path| target::under(&place, path)) {
+                reach
+                    .eligible
+                    .extend(found.rows.iter().map(|(row, _)| row.memory));
+            }
+        }
+    }
+    reach
+        .eligible
+        .retain(|memory| reach.targeted.contains(memory));
+    reach
+        .holding
+        .retain(|memory| reach.targeted.contains(memory));
+    Ok(reach)
+}
+
+/// The anchor an anchor's key holds ([`key`]), or `None` for a stem's key
+/// or a damaged one.
+fn anchor_text(key: &[u8]) -> Option<String> {
+    let hex = key.strip_prefix(&[prefix(true)])?;
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = hex
+        .chunks(2)
+        .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+        .collect();
+    String::from_utf8(bytes?).ok()
 }
 
 /// A match's score by the store's rarity, and free of the store's size
@@ -2250,6 +2422,290 @@ mod tests {
         let mut parser = Window::default();
         parser.push(&action(Kind::File, "src/tables.rs"));
         assert_eq!(ids(&changed, &changed.rank(&parser).unwrap()), [C]);
+    }
+
+    /// The rows of memories given as id, title, content and targets, the
+    /// targets as anchors of slot 0, as `index::rows` stores them.
+    fn targeted_sources(memories: &[(&str, &str, &str, &[&str])]) -> Vec<Source> {
+        let plain: Vec<(&str, &str, &str)> =
+            memories.iter().map(|(id, t, c, _)| (*id, *t, *c)).collect();
+        let mut sources = sources(&plain);
+        for (source, (_, _, _, targets)) in sources.iter_mut().zip(memories) {
+            let targets: Vec<target::Target> = targets
+                .iter()
+                .map(|t| match t.strip_prefix("path:") {
+                    Some(path) => target::Target::Path(path.to_owned()),
+                    None => target::Target::Command((*t).to_owned()),
+                })
+                .collect();
+            source.rows[0].anchors.extend(target::anchors(&targets));
+        }
+        sources
+    }
+
+    const TA: &str = "e0000001-0000-4000-8000-000000000001";
+    const TB: &str = "e0000002-0000-4000-8000-000000000002";
+    const TC: &str = "e0000003-0000-4000-8000-000000000003";
+    const TD: &str = "e0000004-0000-4000-8000-000000000004";
+
+    /// What each memory of `base` does at `action`: pushed, held, or
+    /// neither, by id.
+    fn verdicts(index: &DeliveryIndex, kind: Kind, text: &str) -> Vec<(String, bool, bool)> {
+        let mut window = Window::default();
+        window.push(&action(kind, text));
+        let mut found: Vec<(String, bool, bool)> = ranked(index, &window)
+            .unwrap()
+            .iter()
+            .filter(|m| m.push() || m.hold())
+            .map(|m| (index.id(m.memory).unwrap().to_owned(), m.push(), m.hold()))
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// At a command or a file, a memory with targets comes only through
+    /// them, with no word of the step in its text, and a command target
+    /// holds where a path target only pushes (#326).
+    #[test]
+    fn a_memory_with_targets_comes_at_a_command_or_file_only_through_them() {
+        let memories: [(&str, &str, &str, &[&str]); 4] = [
+            // Names its action in prose only (M2).
+            (
+                TA,
+                "Tile branches start from the release line",
+                "Cut every tile branch from the release line, never from a teammate's branch.",
+                &["git switch -c"],
+            ),
+            // Its text names `git status`, its target another use.
+            (
+                TB,
+                "Status before pushing",
+                "Run `git status --short` before every push.",
+                &["git push"],
+            ),
+            // The same text with no target: matched by its text, as now.
+            (
+                TC,
+                "Status shows changes",
+                "Run `git status --short` before every push.",
+                &[],
+            ),
+            (
+                TD,
+                "Render edits need the slow check",
+                "Edits here need the slow render check job.",
+                &["path:src/render/"],
+            ),
+        ];
+        let index =
+            DeliveryIndex::read(DeliveryIndex::write(&targeted_sources(&memories)).unwrap())
+                .unwrap();
+        let held = |id: &str| (id.to_owned(), true, true);
+        let pushed = |id: &str| (id.to_owned(), true, false);
+        assert_eq!(
+            verdicts(
+                &index,
+                Kind::Command,
+                "git switch -c feat/tiles origin/main"
+            ),
+            [held(TA)]
+        );
+        assert_eq!(
+            verdicts(&index, Kind::Command, "git status --short"),
+            [held(TC)]
+        );
+        assert_eq!(
+            verdicts(&index, Kind::Command, "git -C . push origin"),
+            [held(TB)]
+        );
+        assert_eq!(verdicts(&index, Kind::Command, "git log push"), []);
+        assert_eq!(
+            verdicts(&index, Kind::File, "src/render/tiles.rs"),
+            [pushed(TD)]
+        );
+        assert_eq!(
+            verdicts(&index, Kind::Command, "sed -n 1,40p src/render/tiles.rs"),
+            [pushed(TD)]
+        );
+        assert_eq!(verdicts(&index, Kind::File, "src/parser.rs"), []);
+    }
+
+    /// At a prompt, a task, a plan or a message, a memory with targets
+    /// matches by its text as one without: the targets change nothing.
+    #[test]
+    fn a_memory_with_targets_matches_by_its_text_at_other_actions() {
+        let text = "Run `git status --short` before every push to origin.";
+        let with: [(&str, &str, &str, &[&str]); 1] = [(TA, "Status first", text, &["git push"])];
+        let without: [(&str, &str, &str, &[&str]); 1] = [(TA, "Status first", text, &[])];
+        let read = |memories: &[(&str, &str, &str, &[&str])]| {
+            DeliveryIndex::read(DeliveryIndex::write(&targeted_sources(memories)).unwrap()).unwrap()
+        };
+        let (with, without) = (read(&with), read(&without));
+        for kind in [Kind::Prompt, Kind::Task, Kind::Plan, Kind::Message] {
+            let one = |index: &DeliveryIndex| {
+                let mut window = Window::default();
+                window.push(&action(
+                    kind,
+                    "check git status --short before the push to origin",
+                ));
+                ranked(index, &window)
+                    .unwrap()
+                    .into_iter()
+                    .map(|m| (m.score, m.mixed, m.share, m.push(), m.by_target))
+                    .collect::<Vec<_>>()
+            };
+            let (a, b) = (one(&with), one(&without));
+            assert_eq!(a, b, "{kind:?}");
+            assert!(
+                a.iter().any(|m| m.3),
+                "{kind:?}: matched by its text: {a:?}"
+            );
+        }
+    }
+
+    /// A memory's targets enter no other memory's score, share or what the
+    /// step could score: the untargeted memories rank the same with the
+    /// targets as without them.
+    #[test]
+    fn targets_leave_every_untargeted_memorys_score_as_it_was() {
+        let memories = |targets: &'static [&'static str]| -> [(&str, &str, &str, &[&str]); 3] {
+            [
+                (
+                    TA,
+                    "Push note",
+                    "Run `git push --dry-run` before `git push`.",
+                    targets,
+                ),
+                (
+                    TB,
+                    "Second push note",
+                    "Pushes go to `origin` after `git fetch`.",
+                    &[],
+                ),
+                (TC, "Status note", "Run `git status --short` first.", &[]),
+            ]
+        };
+        let read = |memories: &[(&str, &str, &str, &[&str])]| {
+            DeliveryIndex::read(DeliveryIndex::write(&targeted_sources(memories)).unwrap()).unwrap()
+        };
+        let with = read(&memories(&["git push", "path:src/"]));
+        let without = read(&memories(&[]));
+        for (kind, text) in [
+            (Kind::Command, "git push origin main"),
+            (Kind::Command, "git status --short"),
+            (Kind::File, "src/main.rs"),
+            (Kind::Prompt, "push to origin"),
+        ] {
+            let others = |index: &DeliveryIndex| {
+                let mut window = Window::default();
+                window.push(&action(kind, text));
+                let mut found: Vec<_> = ranked(index, &window)
+                    .unwrap()
+                    .into_iter()
+                    .filter(|m| index.id(m.memory).unwrap() != TA)
+                    .map(|m| {
+                        let id = index.id(m.memory).unwrap().to_owned();
+                        (id, m.score, m.mixed, m.share, m.push(), m.hold())
+                    })
+                    .collect();
+                found.sort_by(|a, b| a.0.cmp(&b.0));
+                found
+            };
+            assert_eq!(others(&with), others(&without), "{kind:?} {text}");
+        }
+    }
+
+    /// A memory's targets give it no anchor a step's words can reach: a step
+    /// that writes the targets' own form, mark included, pushes nothing.
+    #[test]
+    fn a_step_writing_a_targets_form_reaches_no_memory_by_it() {
+        let memories: [(&str, &str, &str, &[&str]); 1] = [(
+            TA,
+            "Quiet note",
+            "Nothing here is shared.",
+            &["git switch -c", "path:src/"],
+        )];
+        let index =
+            DeliveryIndex::read(DeliveryIndex::write(&targeted_sources(&memories)).unwrap())
+                .unwrap();
+        let mark = target::targeted();
+        let keyed = format!("{}src/", target::path_key("src"));
+        // Its words alone never push it, so only an anchor could.
+        let words = "quiet note: nothing here is shared";
+        for kind in [
+            Kind::Prompt,
+            Kind::Task,
+            Kind::Plan,
+            Kind::Message,
+            Kind::Search,
+        ] {
+            assert_eq!(verdicts(&index, kind, words), [], "{kind:?}");
+            for written in [mark.as_str(), keyed.as_str()] {
+                let text = format!("{written} {words}");
+                assert_eq!(verdicts(&index, kind, &text), [], "{kind:?} {text:?}");
+            }
+        }
+        assert_eq!(verdicts(&index, Kind::Command, &format!("echo {mark}")), []);
+        assert_eq!(
+            verdicts(&index, Kind::Command, &format!("cat '{keyed}'")),
+            []
+        );
+    }
+
+    /// An overlay's memory reaches a step through its targets, and a base
+    /// memory the overlay skips no longer does.
+    #[test]
+    fn a_changed_memorys_targets_come_from_the_overlay() {
+        use crate::memory::delivery::{Header, Part};
+        let base_memories: [(&str, &str, &str, &[&str]); 2] = [
+            (
+                TA,
+                "Tile branches",
+                "Cut tile branches from the release line.",
+                &["git switch -c"],
+            ),
+            (
+                TB,
+                "Worktrees get locked",
+                "Lock every new worktree.",
+                &["git worktree add"],
+            ),
+        ];
+        let base =
+            DeliveryIndex::read(DeliveryIndex::write(&targeted_sources(&base_memories)).unwrap())
+                .unwrap();
+        let header = Header {
+            part: Part::Overlay,
+            position: "later".into(),
+            made_for: base.header.position.clone(),
+            projects: base.header.projects.clone(),
+            skip: vec![TA.to_owned()],
+            dates: Vec::new(),
+        };
+        let changed: [(&str, &str, &str, &[&str]); 1] = [(
+            TA,
+            "Tile branches",
+            "Cut tile branches from the release line.",
+            &["git rebase"],
+        )];
+        let overlay = DeliveryIndex::read(
+            DeliveryIndex::write_with(&header, &targeted_sources(&changed)).unwrap(),
+        )
+        .unwrap();
+        let view = View::new(base, Some(overlay)).unwrap();
+        let pushed = |command: &str| -> Vec<String> {
+            let mut window = Window::default();
+            window.push(&action(Kind::Command, command));
+            view.rank(&window)
+                .unwrap()
+                .iter()
+                .filter(|m| m.push())
+                .map(|m| view.id(m.memory).unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(pushed("git switch -c feat/x"), [] as [&str; 0]);
+        assert_eq!(pushed("git rebase origin/main"), [TA]);
+        assert_eq!(pushed("git worktree add ../wt"), [TB]);
     }
 
     /// A store of `n` filler memories, each sharing `common`, plus `extra`.

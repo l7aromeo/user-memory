@@ -4,10 +4,11 @@
 //! held by the process between searches.
 
 use super::{
-    Memory,
+    Memory, applies_to,
     schema::{SELECT, connect, row, write},
     selection::{Filter, condition},
     similar::{Draft, DraftVector, document, save_vector},
+    target,
 };
 use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -243,6 +244,7 @@ impl<'a> From<&'a Memory> for Text<'a> {
             context: &m.context,
             reason: &m.reason,
             evidence: &m.evidence,
+            targets: applies_to::targets(&m.applies_to),
         }
     }
 }
@@ -254,7 +256,8 @@ impl<'a> From<&'a Memory> for Text<'a> {
 /// steps it is about, so a path named only there anchors no step. Then a
 /// row for each passage of the content and one for a non-empty context. A
 /// passage row holds only the stems and anchors slot 0 does not, which
-/// count the same either way.
+/// count the same either way. A memory's targets are anchors of slot 0
+/// too, in a form no text gives ([`target::anchors`]).
 pub(in crate::memory) fn rows(stems: &mut Stems, text: Text) -> Vec<Row> {
     let labels = category_group(text.category).join(" ");
     let whole = format!("{} {}", text.reason, text.evidence);
@@ -282,7 +285,11 @@ pub(in crate::memory) fn rows(stems: &mut Stems, text: Text) -> Vec<Row> {
             .iter()
             .map(|(stem, &field)| (stem.clone(), field))
             .collect(),
-        anchors: anchored.iter().cloned().collect(),
+        anchors: anchored
+            .iter()
+            .cloned()
+            .chain(target::anchors(&text.targets))
+            .collect(),
         place: 0..0,
     }];
     for (slot, source, place) in content.chain(context) {
@@ -305,6 +312,25 @@ pub(in crate::memory) fn rows(stems: &mut Stems, text: Text) -> Vec<Row> {
     rows
 }
 
+/// What reads a memory's targets from `memories m`: its `applies_to`, or
+/// none on a store older than the column (schema 17), whose memories have
+/// none. Repair and the check before a migration index and read such a
+/// store at its own version.
+fn targets_of(conn: &Connection) -> Result<&'static str> {
+    let has: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info('memories') WHERE name='applies_to')",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(if has { "m.applies_to" } else { "'[]'" })
+}
+
+/// The targets a memory's `applies_to` column holds, as the keyword index
+/// keeps them.
+fn stored_targets(column: &str) -> Result<Vec<target::Target>> {
+    Ok(applies_to::targets(&applies_to::from_column(column)?))
+}
+
 /// The first and last row number of the memory keyed `key`.
 fn row_numbers(key: i64) -> (i64, i64) {
     (key * SLOTS, key * SLOTS + SLOTS - 1)
@@ -320,7 +346,7 @@ pub(super) fn drain(conn: &Connection) -> Result<()> {
     }
     let queued = conn
         .prepare(
-            "SELECT k.key,m.memory_type,m.category,m.title,m.content,m.context,m.reason,m.evidence FROM search_pending p JOIN search_keys k ON k.key=p.key JOIN memories m ON m.id=k.id ORDER BY k.key",
+            &format!("SELECT k.key,m.memory_type,m.category,m.title,m.content,m.context,m.reason,m.evidence,{} FROM search_pending p JOIN search_keys k ON k.key=p.key JOIN memories m ON m.id=k.id ORDER BY k.key", targets_of(conn)?),
         )?
         .query_map([], |r| {
             Ok((
@@ -333,6 +359,7 @@ pub(super) fn drain(conn: &Connection) -> Result<()> {
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    r.get(8)?,
                 ],
             ))
         })?
@@ -354,6 +381,7 @@ pub(super) fn drain(conn: &Connection) -> Result<()> {
             context,
             reason,
             evidence,
+            applies_to,
         ],
     ) in &queued
     {
@@ -367,6 +395,7 @@ pub(super) fn drain(conn: &Connection) -> Result<()> {
                 context,
                 reason,
                 evidence,
+                targets: stored_targets(applies_to)?,
             },
         );
         let stored: Vec<_> = rows.iter().map(|row| (row, columns(row))).collect();
@@ -677,12 +706,12 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
     let mut stems = Stems::new();
     let mut memories = conn
         .prepare(
-            "SELECT k.key,m.memory_type,m.category,m.title,m.content,m.context,m.reason,m.evidence FROM search_keys k JOIN memories m ON m.id=k.id",
+            &format!("SELECT k.key,m.memory_type,m.category,m.title,m.content,m.context,m.reason,m.evidence,{} FROM search_keys k JOIN memories m ON m.id=k.id", targets_of(conn)?),
         )?;
     let mut memories = memories.query([])?;
     while let Some(r) = memories.next()? {
         let key: i64 = r.get(0)?;
-        let text: [String; 7] = [
+        let text: [String; 8] = [
             r.get(1)?,
             r.get(2)?,
             r.get(3)?,
@@ -690,6 +719,7 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
             r.get(5)?,
             r.get(6)?,
             r.get(7)?,
+            r.get(8)?,
         ];
         let [
             memory_type,
@@ -699,6 +729,7 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
             context,
             reason,
             evidence,
+            applies_to,
         ] = &text;
         let (first, _) = row_numbers(key);
         for row in rows(
@@ -711,6 +742,7 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
                 context,
                 reason,
                 evidence,
+                targets: stored_targets(applies_to)?,
             },
         ) {
             let number = first + row.slot;
@@ -930,6 +962,7 @@ mod tests {
                 context: "When tagging",
                 reason: "Users read `CHANGELOG.md` first",
                 evidence: "A scan of notes/drafts/ found none",
+                targets: Vec::new(),
             },
         );
         let slots: Vec<i64> = rows.iter().map(|row| row.slot).collect();

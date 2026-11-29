@@ -312,8 +312,8 @@ it is skipped.
 To find the memories a task needs while it runs, each machine keeps a
 delivery index of its local store: for the global memories and the
 session's projects, every word as its stem and every anchor (code spans,
-paths, names) as written, with the passage it comes from, but no
-sentence. The hooks build and keep it, so no step waits for the store:
+paths, names) as written, with the passage it comes from, and each
+memory's targets as written, but no sentence. The hooks build and keep it, so no step waits for the store:
 
 - **Session start** builds the index of its projects when it is missing or
   holds changes, beside its own index of the store; a second session of the
@@ -381,7 +381,9 @@ From user-memory, matching this step (if one applies, read it for the rest first
   `./scripts/deploy.sh`), unless the word holds a character no file name
   holds (`a\|b`) or only escapes (`\n`). A program is its file name, and
   matches a memory that writes it with `.exe` or without (`rg.exe` and
-  `rg`). A script run through its interpreter (`bash tools/release.sh`,
+  `rg`). A long flag with its value in one word (`--env-file=.env`) is
+  the flag and the value when a target is matched, so a target names the
+  step whichever way either writes it. A script run through its interpreter (`bash tools/release.sh`,
   `python3 tools/build.py`) is also matched as if the script ran alone,
   and a program run by its path matches a memory that writes it with or
   without `./`. Quoted text, such as a commit message, is no part of the
@@ -389,6 +391,17 @@ From user-memory, matching this step (if one applies, read it for the rest first
   `EOF`), which is text the command reads. A shell that runs one as its
   script (`bash <<'EOF'`) is the exception: its commands are matched as
   the line's own.
+- **A memory's targets:** a memory recorded with `applies_to` is pushed
+  at a command or a file only through its targets, and its text picks the
+  passage shown. A `command` target is named when one command of the step
+  holds its words in order: a placeholder (`<name>`, `$VAR`) takes one
+  word or one path name, the target's subcommand is the step's
+  (`git push` names `git -C . push origin`, not `git log push`), and a
+  program alone names every use of it. A `path` target is named by a step
+  on the file, or on anything under a folder target (`src/render/`). A
+  step its targets don't name never pushes it, whatever its text shares;
+  at a prompt, a task, a plan or a message it matches by its text as any
+  memory does.
 - **What is pushed:** a passage that holds an anchor the step names (a
   command with its next word, a path, a code span) and matches the work of
   the last 30 steps well enough. A command's program name alone (`git`)
@@ -467,7 +480,8 @@ line, as in a push.
 - **What holds:** the user's rules and other stated memories, and an
   agent's note about the work. An agent's note of a rule's type and an
   inference never hold. Words alone never hold, nor a program's name
-  alone, as for a push.
+  alone, as for a push. A memory's `command` target holds the command it
+  names; a `path` target only pushes.
 - **How much:** at most five passages within 2,000 characters. The rest
   the command names are pushed after it runs.
 - **How it reads:** Claude Code shows the reason as

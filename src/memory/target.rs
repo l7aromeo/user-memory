@@ -173,10 +173,6 @@ pub(in crate::memory) struct Place {
 
 /// A stored target as a step is matched against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the matcher reads stored targets through it")
-)]
 pub(in crate::memory) enum Pattern {
     Use(Use),
     Place(Place),
@@ -184,10 +180,6 @@ pub(in crate::memory) enum Pattern {
 
 /// A stored target's pattern, or `None` for one no longer read as a
 /// target, which then matches no step.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the matcher reads stored targets through it")
-)]
 pub(in crate::memory) fn pattern(target: &Target) -> Option<Pattern> {
     let text = target.text().trim();
     match target {
@@ -589,6 +581,218 @@ fn read_path(text: &str) -> Result<(String, Place), String> {
     Ok((stored, place))
 }
 
+/// A step's command, one segment of its line, as a target is matched
+/// against it: its program's name and the words after it, quoted text left
+/// out and a long flag with its value as two words, as a target's are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct StepUse {
+    pub(crate) program: String,
+    pub(crate) words: Vec<String>,
+}
+
+/// The use one segment's words make of a program, or `None` for a segment
+/// that runs nothing.
+pub(in crate::memory) fn step_use(words: &[String]) -> Option<StepUse> {
+    let start = matcher::program_start(words)?;
+    let mut after = Vec::with_capacity(words.len() - start);
+    for word in &words[start + 1..] {
+        if word.contains(char::is_whitespace) {
+            continue;
+        }
+        match long_flag(word) {
+            Some((flag, value)) => after.extend([flag.to_owned(), value.to_owned()]),
+            None => after.push(word.clone()),
+        }
+    }
+    Some(StepUse {
+        program: matcher::program_name(&words[start]),
+        words: after,
+    })
+}
+
+/// Whether `word` is the word that says what a program is run for, its
+/// subcommand, when it is the first after the program's flags: a word that
+/// starts with a letter and is no path and no `name=value`.
+fn subcommand_like(word: &str) -> bool {
+    matcher::word_argument(word) && !word.contains('/')
+}
+
+/// `word` without a leading `./`, so `./x.sh` and `x.sh` are one name.
+fn bare(word: &str) -> &str {
+    let mut word = word;
+    while let Some(rest) = word.strip_prefix("./") {
+        word = rest;
+    }
+    word
+}
+
+/// Whether one word of a step is what part `part` of a target asks for: the
+/// same word, any one word that is no flag for a placeholder, or a path with
+/// the same names, any one name for a placeholder's.
+fn takes(part: &Part, word: &str) -> bool {
+    match part {
+        Part::Word(written) => bare(written) == bare(word),
+        Part::Hole => !word.is_empty() && !word.starts_with('-'),
+        Part::Path(names) => {
+            let given: Vec<&str> = bare(word).split('/').collect();
+            let wanted: Vec<&Option<String>> = names
+                .iter()
+                .skip_while(|name| name.as_deref() == Some("."))
+                .collect();
+            given.len() == wanted.len()
+                && given
+                    .iter()
+                    .zip(wanted)
+                    .all(|(given, wanted)| match wanted {
+                        Some(name) => name == given,
+                        None => !given.is_empty(),
+                    })
+        }
+    }
+}
+
+/// Whether the step's use holds the target's: the same program, and the
+/// target's words in order. A placeholder takes the step's word right
+/// after the one before it; other words may have words between them. The
+/// target's subcommand, its first word that says what the program is run
+/// for, is the step's: the step's first such word that no placeholder of
+/// the target's flags took. A target of the program and flags alone holds
+/// them before the step's subcommand. A program alone is every use.
+pub(in crate::memory) fn contains(target: &Use, step: &StepUse) -> bool {
+    if target.program != step.program {
+        return false;
+    }
+    let sub = target
+        .parts
+        .iter()
+        .position(|part| matches!(part, Part::Word(word) if subcommand_like(word)));
+    let (flags, rest) = target.parts.split_at(sub.unwrap_or(target.parts.len()));
+    let mut taken = vec![false; step.words.len()];
+    let Some(mut at) = in_order(flags, &step.words, 0, &mut taken) else {
+        return false;
+    };
+    let step_sub = (0..step.words.len()).find(|&i| !taken[i] && subcommand_like(&step.words[i]));
+    let Some((wanted, rest)) = rest.split_first() else {
+        // The flags alone: before the step's subcommand.
+        let last = taken.iter().rposition(|&t| t);
+        return match (last, step_sub) {
+            (Some(last), Some(sub)) => last < sub,
+            _ => true,
+        };
+    };
+    let Some(sub) = step_sub else {
+        return false;
+    };
+    if !takes(wanted, &step.words[sub]) || sub < at {
+        return false;
+    }
+    at = sub + 1;
+    in_order(rest, &step.words, at, &mut taken).is_some()
+}
+
+/// Matches `parts` against `words` from `from` in order, marking each word
+/// taken; where the match ends, or `None`.
+fn in_order(parts: &[Part], words: &[String], from: usize, taken: &mut [bool]) -> Option<usize> {
+    let mut at = from;
+    for part in parts {
+        if matches!(part, Part::Hole) {
+            let word = words.get(at)?;
+            if !takes(part, word) {
+                return None;
+            }
+            taken[at] = true;
+            at += 1;
+        } else {
+            let found = (at..words.len()).find(|&i| takes(part, &words[i]))?;
+            taken[found] = true;
+            at = found + 1;
+        }
+    }
+    Some(at)
+}
+
+/// Whether a step on `path`, relative to the same folder as the target,
+/// is on what `place` names: the file, or the folder or anything under it.
+pub(in crate::memory) fn under(place: &Place, path: &str) -> bool {
+    let given: Vec<&str> = path
+        .split('/')
+        .filter(|name| !name.is_empty() && *name != ".")
+        .collect();
+    let fits = |count: usize| {
+        given
+            .iter()
+            .zip(&place.names)
+            .take(count)
+            .all(|(given, wanted)| wanted.as_deref().is_none_or(|wanted| wanted == *given))
+    };
+    if place.folder {
+        given.len() >= place.names.len() && fits(place.names.len())
+    } else {
+        given.len() == place.names.len() && fits(given.len())
+    }
+}
+
+/// Starts each anchor the keyword index holds for a memory's targets: a
+/// private-use character no text holds. Each such anchor also holds a tab,
+/// which splits every step and every text into words, so no step's anchor
+/// and no search's is ever one.
+const KEYED: char = '\u{E001}';
+
+/// The anchor every memory with targets holds once: the matcher looks it
+/// up to tell which memories a command or a file reaches only through
+/// their targets.
+pub(in crate::memory) fn targeted() -> String {
+    // A tab rather than a mark such as `*`, which an anchor trims: no word
+    // of a step or a text holds a tab, so none equals this.
+    format!("{KEYED}\t")
+}
+
+/// The start of the anchors of the command targets of the program named
+/// `program` ([`matcher::program_name`]): a step looks up its programs by
+/// it.
+pub(in crate::memory) fn command_key(program: &str) -> String {
+    format!("{KEYED}c {program}\t")
+}
+
+/// The start of the anchors of the path targets whose first name is
+/// `first`, or of those that start with a placeholder for `""`.
+pub(in crate::memory) fn path_key(first: &str) -> String {
+    format!("{KEYED}p {first}\t")
+}
+
+/// The anchors of a memory's stored targets for slot 0: [`targeted`], and
+/// each target under its program's or first name's key with its stored
+/// text, which [`from_anchor`] reads back. None for a memory without one,
+/// or whose targets no longer read as targets.
+pub(in crate::memory) fn anchors(targets: &[Target]) -> Vec<String> {
+    let keyed: Vec<String> = targets
+        .iter()
+        .filter_map(|target| {
+            let key = match pattern(target)? {
+                Pattern::Use(used) => command_key(&used.program),
+                Pattern::Place(place) => path_key(place.names.first()?.as_deref().unwrap_or("")),
+            };
+            Some(format!("{key}{}", target.text()))
+        })
+        .collect();
+    if keyed.is_empty() {
+        return keyed;
+    }
+    std::iter::once(targeted()).chain(keyed).collect()
+}
+
+/// The target an anchor of [`anchors`] holds.
+pub(in crate::memory) fn from_anchor(anchor: &str) -> Option<Target> {
+    let rest = anchor.strip_prefix(KEYED)?;
+    let (kind, keyed) = rest.split_at_checked(1)?;
+    let (_, text) = keyed.split_once('\t')?;
+    match kind {
+        "c" => Some(Target::Command(text.to_owned())),
+        "p" => Some(Target::Path(text.to_owned())),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -603,6 +807,136 @@ mod tests {
 
     fn word(text: &str) -> Part {
         Part::Word(text.to_owned())
+    }
+
+    fn use_of(target: &str) -> Use {
+        match pattern(&Target::Command(target.to_owned())) {
+            Some(Pattern::Use(used)) => used,
+            other => panic!("{target}: {other:?}"),
+        }
+    }
+
+    fn step(line: &str) -> StepUse {
+        let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        step_use(&words).unwrap_or_else(|| panic!("{line}"))
+    }
+
+    /// Each rule of command containment, with the cases #326's brief names.
+    #[test]
+    fn a_command_target_holds_where_one_command_holds_its_words_in_order() {
+        for (target, line, holds) in [
+            ("git", "git status", true),
+            ("git", "git.exe log -1", true),
+            ("git", "gitk", false),
+            ("git push", "git push origin main", true),
+            ("git push", "git -C . push origin", true),
+            ("git push", "git log push", false),
+            ("git push", "git status", false),
+            ("git push origin", "git push --force origin main", true),
+            ("git push origin", "git push main origin", true),
+            ("git push origin", "git push main", false),
+            ("git -C <folder> show", "git -C ~/a show HEAD", true),
+            ("git -C <folder> show", "git -C archive show HEAD", true),
+            ("git -C <folder> show", "git -C x log show", false),
+            ("git -C <folder> show", "git -C -v show", false),
+            ("git -C <folder> show", "git log --oneline -1", false),
+            ("git worktree add", "git worktree add --lock ../wt", true),
+            ("git worktree add", "git worktree remove /tmp/wt", false),
+            ("bun --hot", "bun --hot run dev", true),
+            ("bun --hot", "bun --watch --hot run dev", true),
+            ("bun --hot", "bun run --hot dev", false),
+            ("bun --hot", "bun --hot", true),
+            (
+                "bun --env-file <path> run",
+                "bun --env-file=.env.deploy run deploy",
+                true,
+            ),
+            (
+                "bun --env-file=<path> run",
+                "bun --env-file .env.deploy run deploy",
+                true,
+            ),
+            (
+                "bun --env-file=.env.deploy",
+                "bun --env-file .env.local run x",
+                false,
+            ),
+            (
+                "cargo test -p <crate>",
+                "cargo test -p user-memory --lib",
+                true,
+            ),
+            (
+                "cargo test -p <crate>",
+                "cargo test --lib -p user-memory",
+                true,
+            ),
+            ("cargo test -p <crate>", "cargo test -p", false),
+            ("ls <dir>/gen", "ls out/gen", true),
+            ("ls <dir>/gen", "ls ./out/gen", true),
+            ("ls <dir>/gen", "ls out/x/gen", false),
+            ("./scripts/deploy.sh", "scripts/deploy.sh --stage", true),
+            ("sudo apt install", "apt install jq", true),
+        ] {
+            assert_eq!(
+                contains(&use_of(target), &step(line)),
+                holds,
+                "{target} at {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_path_target_holds_at_the_file_or_under_the_folder() {
+        let place = |target: &str| match pattern(&Target::Path(target.to_owned())) {
+            Some(Pattern::Place(place)) => place,
+            other => panic!("{target}: {other:?}"),
+        };
+        for (target, path, holds) in [
+            ("src/render/", "src/render/tiles.rs", true),
+            ("src/render/", "src/render/deep/a.rs", true),
+            ("src/render/", "src/render", true),
+            ("src/render/", "src/renderer/a.rs", false),
+            ("src/render/", "src/parser.rs", false),
+            ("src/render/tiles.rs", "src/render/tiles.rs", true),
+            ("src/render/tiles.rs", "./src/render/tiles.rs", true),
+            ("src/render/tiles.rs", "src/render/tiles.rs.bak", false),
+            ("src/render/tiles.rs", "src/render/", false),
+            ("crates/<crate>/Cargo.toml", "crates/store/Cargo.toml", true),
+            ("crates/<crate>/Cargo.toml", "crates/a/b/Cargo.toml", false),
+            ("<crate>/src/", "store/src/lib.rs", true),
+        ] {
+            assert_eq!(under(&place(target), path), holds, "{target} at {path}");
+        }
+    }
+
+    /// Each target is one anchor, read back as it was stored, under its
+    /// program's or first name's key, with the mark every targeted
+    /// memory holds.
+    #[test]
+    fn a_memorys_targets_are_anchors_read_back_as_stored() {
+        let targets = [
+            Target::Command("C:/tools/rg.exe -U".to_owned()),
+            Target::Command("git -C <folder> show".to_owned()),
+            Target::Path("src/render/".to_owned()),
+            Target::Path("<crate>/src/".to_owned()),
+        ];
+        let held = anchors(&targets);
+        assert_eq!(held[0], targeted());
+        assert!(held[1].starts_with(&command_key("rg")), "{:?}", held[1]);
+        assert!(held[2].starts_with(&command_key("git")), "{:?}", held[2]);
+        assert!(held[3].starts_with(&path_key("src")), "{:?}", held[3]);
+        assert!(held[4].starts_with(&path_key("")), "{:?}", held[4]);
+        let back: Vec<Target> = held[1..].iter().filter_map(|a| from_anchor(a)).collect();
+        assert_eq!(back, targets);
+        assert!(anchors(&[]).is_empty(), "no mark without a target");
+        assert_eq!(from_anchor("git push"), None);
+        assert!(
+            !crate::memory::index::passages::anchors("`git push` and src/render/")
+                .iter()
+                .any(|a| a.starts_with(KEYED)),
+            "no text gives a target's anchor"
+        );
     }
 
     /// Each command target accepted: its stored form and its pattern.
