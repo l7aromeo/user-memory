@@ -28,12 +28,12 @@ pub(super) const RECORD_EMBED_TIMEOUT: Duration = Duration::from_secs(6);
 /// most 0.22 while paraphrases range 0.00–0.62, so this stays well above the
 /// related class and leaves paraphrase detection to the semantic signal.
 /// Long memories (1,000–4,000 characters, similarity-long-pairs.json) dilute
-/// the overlap further: restated duplicates 0.22–0.36, exceptions 0.16–0.24,
-/// unrelated rules sharing vocabulary 0.09–0.12. None is listed, and review
-/// still links three of the five duplicates.
+/// the overlap further: restated duplicates 0.29–0.40, exceptions 0.11–0.23,
+/// unrelated rules sharing vocabulary 0.10–0.11. None is listed, and review
+/// still links all five duplicates.
 pub(super) const DUPLICATE_OVERLAP: f32 = 0.5;
 /// Keyword overlap at or above which memories are worth reviewing together
-/// (labelled unrelated pairs: 0.00; related: up to 0.22).
+/// (labelled unrelated pairs: up to 0.20; related: up to 0.22).
 pub(super) const RELATED_OVERLAP: f32 = 0.25;
 
 /// Semantic cutoffs for one embedding model at one vector length.
@@ -52,17 +52,17 @@ pub(super) struct Thresholds {
 /// until then or when the pairs cannot be separated. These rows always win.
 ///
 /// Derived from the 78 labelled pairs in calibration/similarity-pairs.json
-/// with `calibration_report` (local Ollama 0.40.4, 2026-10-15). Cosine per
+/// with `calibration_report` (local Ollama 0.40.18, 2026-11-29). Cosine per
 /// class, min–max:
 ///
 /// | class                       | 2560        | 1024        |
 /// |-----------------------------|-------------|-------------|
-/// | same                        | 0.834–0.972 | 0.844–0.973 |
+/// | same                        | 0.833–0.972 | 0.843–0.973 |
 /// | contradiction               | 0.797–0.944 | 0.826–0.946 |
-/// | exception                   | 0.568–0.812 | 0.578–0.831 |
-/// | related                     | 0.588–0.764 | 0.616–0.787 |
-/// | unrelated, one category grp | 0.514–0.758 | 0.525–0.784 |
-/// | unrelated, other groups     | 0.311–0.544 | 0.299–0.561 |
+/// | exception                   | 0.569–0.812 | 0.578–0.831 |
+/// | related                     | 0.589–0.762 | 0.616–0.786 |
+/// | unrelated, one category grp | 0.512–0.757 | 0.524–0.784 |
+/// | unrelated, other groups     | 0.341–0.545 | 0.338–0.561 |
 ///
 /// `duplicate` is the midpoint of the gap between related and same or
 /// contradiction. Narrower project exceptions mostly score like related
@@ -71,18 +71,20 @@ pub(super) struct Thresholds {
 /// record time, where the agent marks it distinct.
 ///
 /// Long memories (1,000–4,000 characters, the 15 pairs in
-/// calibration/similarity-long-pairs.json; local Ollama 0.40.6, 2026-10-19)
+/// calibration/similarity-long-pairs.json; local Ollama 0.40.18, 2026-11-29)
 /// stay inside these cutoffs, cosine min–max:
 ///
 /// | class                       | 2560        | 1024        |
 /// |-----------------------------|-------------|-------------|
-/// | same                        | 0.842–0.962 | 0.860–0.968 |
-/// | exception                   | 0.719–0.857 | 0.727–0.871 |
-/// | unrelated, one category grp | 0.543–0.721 | 0.599–0.739 |
+/// | same                        | 0.869–0.931 | 0.888–0.938 |
+/// | exception                   | 0.648–0.802 | 0.658–0.829 |
+/// | unrelated, one category grp | 0.361–0.546 | 0.374–0.564 |
 ///
-/// Three of the five long exceptions score like duplicates and are flagged at
-/// record time, where the agent marks them distinct; no cutoff can spare
-/// them, since they overlap the long restatements.
+/// Two of the five long exceptions at 2560 and one at 1024 score like
+/// duplicates and are flagged at record time, where the agent marks them
+/// distinct. A higher cutoff would spare them, since the long restatements
+/// score above them, but it would miss short contradictions, which start at
+/// 0.797 at 2560 and 0.826 at 1024.
 ///
 /// `related` (review only) sits 0.01 or more below every exception and
 /// related pair. No cutoff also keeps unrelated memories of one category
