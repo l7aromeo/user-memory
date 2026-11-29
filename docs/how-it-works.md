@@ -397,7 +397,9 @@ From user-memory, matching this step (if one applies, read it for the rest first
   the command unless the memory is about the program. After a command,
   the earlier steps count only once the command itself covers enough of
   the passage: they lift a passage the command points at, and never one
-  it shares only a common program with. Words alone never push one. Each line
+  it shares only a common program with. Words alone never push one, nor a
+  path named only in a memory's reason or evidence, which say why it holds
+  and how it was learned, not what it is about. Each line
   names the memory's id, then the passage. A passage of an agent's note
   follows `An agent's note:`, so the agent never takes it for your word,
   and one of a rule's type (a preference, constraint or value), whose text

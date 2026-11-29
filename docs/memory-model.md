@@ -344,6 +344,10 @@ passages are worked out again whenever the memory is indexed.
   applies.
 - The category, title, type, reason and evidence count for every passage
   of the memory, so a passage is found with its subject.
+- Anchors come only from the title, the content and the context. The
+  reason and the evidence say why the memory holds and how it was learned,
+  not which steps it is about, so a path named only there anchors no step
+  under it; its words still count for search.
 - A passage's anchors match only as written: code spans, words shaped like
   a path or file name, identifiers (`snake_case`, `a::b`, `camelCase`), and
   a command's name with its next word unless that is a flag (`git stash`),
