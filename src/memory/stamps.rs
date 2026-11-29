@@ -50,8 +50,9 @@ const WRITER: &str = "coalesce((SELECT origin||char(31)||CASE op WHEN 'import' T
 
 /// The columns a rule's print covers: what the rule says, where it
 /// applies and what ends it. Not its project key, so a move or a rekey
-/// keeps it, nor its category, type or evidence, which change nothing it
-/// asks.
+/// keeps it, nor its category, type, evidence or targets (`applies_to`),
+/// which change nothing it asks: targets change only the step a hook
+/// shows it at.
 const PRINTED: [&str; 8] = [
     "title",
     "content",

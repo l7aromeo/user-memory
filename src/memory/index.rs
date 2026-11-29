@@ -93,7 +93,7 @@ CREATE TRIGGER IF NOT EXISTS search_inserted AFTER INSERT ON memories BEGIN
 END;
 CREATE TRIGGER IF NOT EXISTS search_changed AFTER UPDATE ON memories BEGIN
     UPDATE search_keys SET id=NEW.id,memory_type=NEW.memory_type,category=NEW.category,scope=NEW.scope,project=NEW.project,source=NEW.source,status=NEW.status,updated_at=NEW.updated_at WHERE id=OLD.id;
-    INSERT INTO search_pending(key) SELECT key FROM search_keys WHERE id=NEW.id AND (NEW.memory_type IS NOT OLD.memory_type OR NEW.category IS NOT OLD.category OR NEW.title IS NOT OLD.title OR NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.reason IS NOT OLD.reason OR NEW.evidence IS NOT OLD.evidence) ON CONFLICT(key) DO NOTHING;
+    INSERT INTO search_pending(key) SELECT key FROM search_keys WHERE id=NEW.id AND (NEW.memory_type IS NOT OLD.memory_type OR NEW.category IS NOT OLD.category OR NEW.title IS NOT OLD.title OR NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.reason IS NOT OLD.reason OR NEW.evidence IS NOT OLD.evidence OR NEW.applies_to IS NOT OLD.applies_to) ON CONFLICT(key) DO NOTHING;
     INSERT INTO search_changes(id) VALUES (NEW.id);
 END;
 CREATE TRIGGER IF NOT EXISTS search_deleted AFTER DELETE ON memories BEGIN

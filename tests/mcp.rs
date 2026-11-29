@@ -49,12 +49,14 @@ const DESCRIPTIONS_LIMIT: usize = 3400;
 /// condition's shape given once per tool, and the new status value in the
 /// five tools that filter); 28,140 before them, with every tool's four
 /// hints. It measured 31,234 with update's sentence on ending a memory and
-/// the `ended` doc's on an agent's note (140 bytes). The room
-/// above it is one more field, counted as `"name":{schema}` and its comma:
-/// the larger of the largest field (record's user_confirmed, 505 bytes) and
-/// a filter added to the five tools that share them (5 × 137, the median of
-/// their filter fields). Raise it only with a new measurement.
-const TOOLS_LIST_LIMIT: usize = 31_617;
+/// the `ended` doc's on an agent's note (140 bytes), and 33,266 with
+/// record's and update's `applies_to` (2,032 bytes: the two fields and the
+/// target's shape, given once per tool). The room above it is one more
+/// field, counted as `"name":{schema}` and its comma: the larger of the
+/// largest field (record's applies_to, 584 bytes) and a filter added to the
+/// five tools that share them (5 × 137, the median of their filter
+/// fields). Raise it only with a new measurement.
+const TOOLS_LIST_LIMIT: usize = 33_951;
 
 /// A `user-memory serve` in `folder`, over the store in `home`.
 /// An empty git config file in `dir`, for GIT_CONFIG_GLOBAL: the user's own

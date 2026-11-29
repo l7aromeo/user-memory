@@ -52,6 +52,13 @@ derived search tables that `reindex` can always rebuild: the
 `memory_vectors` for embeddings. Memory IDs are UUID strings; insertion order
 tracks recency.
 
+Since schema version 17 each memory's [targets](memory-model.md#targets)
+are its `applies_to` column: a JSON list of `{"command": …}` and
+`{"path": …}` objects in their stored form, sorted, `[]` for none. The
+migration gives every memory `[]`. A change of the targets is recorded in
+the history, counted as a change and queued for the keyword index, as a
+change of the content is.
+
 ### Writing from another program
 
 Another program may read the store, insert a memory with a new id, update

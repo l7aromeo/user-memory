@@ -14,7 +14,7 @@ use uuid::Uuid;
 /// previous version in `migrate.rs`: `IF NOT EXISTS` keeps an older table or
 /// trigger as it was, so connecting refuses a store from another version
 /// instead of half upgrading it.
-pub(super) const SCHEMA_VERSION: i64 = 16;
+pub(super) const SCHEMA_VERSION: i64 = 17;
 
 /// The tables and the triggers that stale inferred patterns when their
 /// support weakens: a supporting memory deleted; one changed in what it
@@ -71,6 +71,7 @@ const SCHEMA: &str = concat!("CREATE TABLE IF NOT EXISTS memories (
     until_kind TEXT NOT NULL DEFAULT '' CHECK(until_kind IN ('','date','tag','text')),
     until_value TEXT NOT NULL DEFAULT '',
     until_project TEXT NOT NULL DEFAULT '' CHECK((until_kind='' AND until_value='' AND until_project='') OR (until_kind='date' AND until_value GLOB '[0-9][0-9][0-9][0-9]-[01][0-9]-[0-3][0-9]T[0-2][0-9]:[0-5][0-9]:[0-5][0-9]Z' AND until_project='') OR (until_kind='tag' AND length(until_value) BETWEEN 1 AND 255 AND length(until_project) BETWEEN 1 AND 240) OR (until_kind='text' AND length(until_value) BETWEEN 1 AND 120 AND until_project='')),
+    applies_to TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(applies_to) AND json_type(applies_to)='array'),
     CHECK(source='inferred' OR evidence_ids='[]'),
     CHECK(status IN ('confirmed','tentative','stale','superseded')),
     CHECK((status='superseded')=(superseded_by IS NOT NULL))
@@ -1016,7 +1017,7 @@ pub(super) fn refusal(
 /// The test of "in force" for a statement over `memories` (or a table
 /// aliased so), as [`live`] writes it.
 pub(super) const LIVE: &str = live!("memories");
-pub(super) const SELECT: &str = "SELECT id,created_at,updated_at,memory_type,category,context,content,reason,source,status,scope,project,evidence,evidence_ids,rowid,(SELECT json_group_array(origin) FROM (SELECT origin FROM memory_origins WHERE memory_id=memories.id ORDER BY origin)),superseded_by,last_confirmed_at,title,until_kind,until_value,until_project FROM memories";
+pub(super) const SELECT: &str = "SELECT id,created_at,updated_at,memory_type,category,context,content,reason,source,status,scope,project,evidence,evidence_ids,rowid,(SELECT json_group_array(origin) FROM (SELECT origin FROM memory_origins WHERE memory_id=memories.id ORDER BY origin)),superseded_by,last_confirmed_at,title,until_kind,until_value,until_project,applies_to FROM memories";
 pub(super) fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Memory> {
     let evidence: String = r.get(13)?;
     let origins: Vec<String> = serde_json::from_str(&r.get::<_, String>(15)?).map_err(|e| {
@@ -1065,6 +1066,9 @@ pub(super) fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Memory> {
             &r.get::<_, String>(21)?,
         )
         .map(|condition| condition.to_input()),
+        applies_to: super::applies_to::from_column(&r.get::<_, String>(22)?).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(22, rusqlite::types::Type::Text, Box::new(e))
+        })?,
     })
 }
 pub(super) fn get(conn: &Connection, id: Uuid) -> Result<Option<Memory>> {

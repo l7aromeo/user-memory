@@ -257,7 +257,7 @@ fn data(db: &Path, version: i64) -> Vec<Vec<String>> {
 /// The first schema version that records which memories sessions used.
 const USE_VERSION: i64 = 12;
 /// The schema version this binary writes, which a migration reaches.
-const LATEST: i64 = 16;
+const LATEST: i64 = 17;
 /// The first schema version that orders the writes of use.
 const SEQ_VERSION: i64 = 14;
 

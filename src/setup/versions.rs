@@ -250,6 +250,28 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
         lacks: "cannot end a memory on a date, tag or event",
         for_agent: "Nothing was changed. Tell the user this memory server is too old to end a memory's condition.",
     },
+    OptionFloor {
+        tool: "record",
+        field: "applies_to",
+        since: Version {
+            major: 0,
+            minor: 10,
+            patch: 2,
+        },
+        lacks: "keeps no targets",
+        for_agent: "Nothing was stored. Tell the user this memory server is too old to keep the steps a memory is needed at; recorded without them, the memory would reach agents only through its text.",
+    },
+    OptionFloor {
+        tool: "update",
+        field: "applies_to",
+        since: Version {
+            major: 0,
+            minor: 10,
+            patch: 2,
+        },
+        lacks: "keeps no targets",
+        for_agent: "Nothing was changed. Tell the user this memory server is too old to keep the steps a memory is needed at.",
+    },
 ];
 
 /// The floor this build applies for an input from release `since`: that
@@ -689,6 +711,28 @@ mod tests {
             "inputs newer than {MIN_SERVER} vs floors and reasons"
         );
         assert_eq!(tools.len(), AT_MIN_SERVER.len(), "{tools:?}");
+    }
+
+    /// `applies_to` counts as set only with a target: a list of them is
+    /// refused by a server from before targets, and `[]` or null, which
+    /// clear them, go through, since such a server holds none to clear.
+    #[test]
+    fn targets_count_as_set_only_when_given() {
+        let row = |tool: &str| {
+            OPTION_FLOORS
+                .iter()
+                .find(|floor| floor.tool == tool && floor.field == "applies_to")
+                .unwrap_or_else(|| panic!("{tool} has an applies_to floor"))
+        };
+        for tool in ["record", "update"] {
+            assert_eq!(row(tool).since, version("0.10.2"));
+        }
+        let given = serde_json::json!([{"command": "git push"}]);
+        assert!(sets(Some(&given)));
+        for cleared in [serde_json::json!([]), serde_json::Value::Null] {
+            assert!(!sets(Some(&cleared)), "{cleared}");
+        }
+        assert!(!sets(None));
     }
 
     /// The floor applied is the input's release, or this build's own version

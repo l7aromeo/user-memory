@@ -10,6 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub mod applies_to;
 pub mod backups;
 pub(crate) mod budget;
 mod calibration;
@@ -193,6 +194,10 @@ pub struct Memory {
     /// instant; absent for a memory that holds until changed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<until::Until>,
+    /// The steps the memory is needed at, in their stored form; absent for
+    /// a memory matched by its text alone.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub applies_to: Vec<applies_to::AppliesTo>,
     #[serde(skip)]
     sequence: i64,
 }

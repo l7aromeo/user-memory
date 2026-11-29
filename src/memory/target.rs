@@ -7,13 +7,6 @@
 //! Reading a target is pure: no folder, file or session. A server checks
 //! targets on `record` with no repository at hand, so a path is judged by
 //! its shape alone.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "record, update and the matcher read targets through it"
-    )
-)]
 
 use super::index::passages::{WINDOWS_RESERVED, separated};
 use super::matcher;
@@ -180,6 +173,10 @@ pub(in crate::memory) struct Place {
 
 /// A stored target as a step is matched against it.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the matcher reads stored targets through it")
+)]
 pub(in crate::memory) enum Pattern {
     Use(Use),
     Place(Place),
@@ -187,6 +184,10 @@ pub(in crate::memory) enum Pattern {
 
 /// A stored target's pattern, or `None` for one no longer read as a
 /// target, which then matches no step.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the matcher reads stored targets through it")
+)]
 pub(in crate::memory) fn pattern(target: &Target) -> Option<Pattern> {
     let text = target.text().trim();
     match target {

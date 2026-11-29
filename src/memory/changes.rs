@@ -40,7 +40,7 @@ pub(super) enum Counts {
 /// it moves the counter. The triggers are made from this list, and a test
 /// fails when the table has a column it lacks, so a new column is decided
 /// here.
-pub(super) const MEMORY_COLUMNS: [(&str, Counts); 20] = [
+pub(super) const MEMORY_COLUMNS: [(&str, Counts); 21] = [
     ("id", Counts::No("the row's identity, never updated")),
     (
         "created_at",
@@ -72,6 +72,7 @@ pub(super) const MEMORY_COLUMNS: [(&str, Counts); 20] = [
     ("until_kind", Counts::Yes),
     ("until_value", Counts::Yes),
     ("until_project", Counts::Yes),
+    ("applies_to", Counts::Yes),
 ];
 
 /// The columns whose change moves the counter.
@@ -462,6 +463,7 @@ mod tests {
                 "until_kind" => "until_kind='text',until_value='changed'".to_owned(),
                 "until_value" => "until_value='changed again'".to_owned(),
                 "until_project" => "until_kind='tag',until_project='changed'".to_owned(),
+                "applies_to" => r#"applies_to='[{"command":"git push"}]'"#.to_owned(),
                 _ => format!("{column}='changed'"),
             };
             conn.execute(&format!("UPDATE memories SET {set} WHERE id=?1"), [ID])

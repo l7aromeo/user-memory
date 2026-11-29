@@ -949,6 +949,7 @@ async fn run(mut cli: Cli) -> Result<()> {
         Command::Review(input) => resolve_projects(&mut input.projects)?,
         Command::Record(input) => {
             resolve_projects(std::slice::from_mut(&mut input.project))?;
+            input.take_flags();
             // A bare day ends in this machine's zone, also when the call
             // goes on to a server elsewhere.
             if let Some(until) = &mut input.until {

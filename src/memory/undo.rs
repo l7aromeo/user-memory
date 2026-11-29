@@ -308,7 +308,7 @@ fn plan(tx: &Connection, named: &str, memory: &Touched) -> Result<Option<Plan>> 
 }
 
 /// The memory's fields under their export names, with their columns.
-const FIELDS: [(&str, &str); 13] = [
+const FIELDS: [(&str, &str); 14] = [
     ("type", "memory_type"),
     ("category", "category"),
     ("context", "context"),
@@ -322,6 +322,7 @@ const FIELDS: [(&str, &str); 13] = [
     ("evidence", "evidence"),
     ("evidence_ids", "evidence_ids"),
     ("superseded_by", "superseded_by"),
+    ("applies_to", "applies_to"),
 ];
 
 /// Gives memory `id` back the values in `before`: its fields, then its
@@ -337,7 +338,7 @@ fn restore(tx: &Connection, id: &str, before: &Map<String, Value>, stale: bool) 
         if stale && name == "status" {
             continue;
         }
-        let value = if name == "evidence_ids" && !value.is_string() {
+        let value = if matches!(name, "evidence_ids" | "applies_to") && !value.is_string() {
             json!(value.to_string())
         } else {
             value.clone()
