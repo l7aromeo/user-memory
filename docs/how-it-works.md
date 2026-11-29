@@ -367,6 +367,11 @@ From user-memory, matching this step (if one applies, read it for the rest first
   redirection (`< in.json`, `> out.txt`, `>> log`, `2> err.log`), or that
   `tee` writes, is a step on that file too, as the read or write tool's
   is, whatever the program; `2>&1`, `>&2` and `/dev/null` name no file.
+  A shell test (`[[ … ]]`, `[ … ]`, `test`) is a step on a file only
+  where it checks one (`[[ -f notes/a.txt ]]`, `test -e out.log`, and
+  the other file tests); a string or number comparison
+  (`[[ $v > notes/a.txt ]]`) names no file, and the test itself is no
+  program a memory names.
   A path in a command names what a read of it does: its
   folders and its file name, taken relative to the session's folder. On
   Windows a path matches whichever of `\` and `/` it is written with,

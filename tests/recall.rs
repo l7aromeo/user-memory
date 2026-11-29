@@ -587,6 +587,38 @@ fn earlier_steps_lift_a_memory_the_command_points_at_and_never_make_one_up() {
 }
 
 #[test]
+fn a_shell_test_is_a_step_on_a_file_only_where_it_checks_one() {
+    let home = Home::new();
+    let drafts = home.record(
+        "Release drafts are reviewed before they are sent",
+        "Every file under `notes/drafts/` is reviewed by the maintainer before it is sent; never paste one straight into an issue.",
+        &[],
+    );
+    home.record(
+        "git status shows the branch first",
+        "`git status --short` lists changes.",
+        &[],
+    );
+    let lines: &[(&str, bool)] = &[
+        // A file test checks the file after it.
+        ("[[ -f notes/drafts/msg.txt ]] && echo ready", true),
+        ("[ -s notes/drafts/msg.txt ] && echo ready", true),
+        ("test -e notes/drafts/msg.txt && echo ready", true),
+        // A string comparison names no file.
+        ("[ \"$v\" = notes/drafts/msg.txt ] && echo same", false),
+    ];
+    let mut wrong = Vec::new();
+    for (n, (line, expected)) in lines.iter().enumerate() {
+        let session = format!("s{n}");
+        home.start(&session, "startup");
+        if home.run(&session, line).contains(short(&drafts)) != *expected {
+            wrong.push(*line);
+        }
+    }
+    assert!(wrong.is_empty(), "wrong after {wrong:?}");
+}
+
+#[test]
 fn a_file_a_command_redirects_to_or_from_is_a_step_on_it_whatever_the_program() {
     let home = Home::new();
     let drafts = home.record(
