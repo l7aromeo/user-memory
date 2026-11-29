@@ -1228,3 +1228,63 @@ fn review_lists_a_note_that_stopped_holding_until_it_is_confirmed() {
         "two overrides since the confirmation"
     );
 }
+
+// A memory's targets (#326): a command target holds that command back, a
+// path target only pushes after a step on it, and a memory with targets
+// holds no command they leave out, whatever its text names.
+#[test]
+fn a_command_target_holds_its_command_and_a_path_target_only_pushes() {
+    let home = Home::new();
+    let pushing = home.record_with(
+        "preference",
+        "Rebase before sharing",
+        "Rebase the branch on its base before sending it to the remote.",
+        &["--applies-to-command", "git push"],
+    );
+    let rebasing = home.record_with(
+        "preference",
+        "Rebase onto the release line",
+        "Never run `git push --force` without a rebase onto the release line first.",
+        &["--applies-to-command", "git rebase"],
+    );
+    let render = home.record_with(
+        "preference",
+        "Render edits need the slow check",
+        "Edits here need the slow render check job.",
+        &["--applies-to-path", "src/render/"],
+    );
+    let ids = [&pushing, &rebasing, &render];
+    let named = |text: &str| -> Vec<&String> {
+        ids.into_iter()
+            .filter(|id| text.contains(short(id)))
+            .collect()
+    };
+    let mut wrong = Vec::new();
+    for (n, (command, expected)) in [
+        ("git -C . push origin main", vec![&pushing]),
+        // Its text names the command; its target does not.
+        ("git push --force origin main", vec![&pushing]),
+        ("git rebase origin/main", vec![&rebasing]),
+        ("git status --short", vec![]),
+        ("sed -n 1,40p src/render/tiles.rs", vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let session = format!("s{n}");
+        home.start(&session);
+        let reason = home.before(&session, None, command).unwrap_or_default();
+        assert!(reason.is_empty() || reason.starts_with(HELD), "{reason}");
+        if named(&reason) != expected {
+            wrong.push((command, named(&reason)));
+        }
+    }
+    assert!(wrong.is_empty(), "wrong holds: {wrong:?}");
+    assert_eq!(
+        home.before("s0", None, "git -C . push origin main"),
+        None,
+        "the re-run runs"
+    );
+    let after = home.after("s4", None, "sed -n 1,40p src/render/tiles.rs");
+    assert_eq!(named(&after), [&render], "{after}");
+}
