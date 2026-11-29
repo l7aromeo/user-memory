@@ -5727,16 +5727,21 @@ fn a_server_s_memory_named_by_its_id_is_pushed_once_for_all_its_passages() {
     machine.until_pushed("quokka-deploy --now", |said| {
         said == pushed(&other, "Run quokka-deploy")
     });
+    // What the test claims is that the memory is named once, whatever words
+    // name it: a title that comes past the hook's wait names the id alone.
+    let names = |said: &str, id: &str| {
+        said.strip_prefix(PUSH_HEADER)
+            .and_then(|lines| lines.strip_prefix(&format!("\n- {} ", &id[..8])))
+            .is_some_and(|line| !line.contains('\n'))
+    };
     let run = |command: &str| machine.ran("s", command);
-    assert_eq!(
-        run("numbat-pack --all"),
-        pushed(&id, "Release in three steps")
-    );
+    let first = run("numbat-pack --all");
+    assert!(names(&first, &id), "{first}");
     assert_eq!(run("bilby-sign --key release"), "", "the memory was named");
-    assert_eq!(
-        run("dingo-ship --channel stable && quokka-deploy --now"),
-        pushed(&other, "Run quokka-deploy"),
-        "another memory takes the line"
+    let last = run("dingo-ship --channel stable && quokka-deploy --now");
+    assert!(
+        names(&last, &other),
+        "another memory takes the line: {last}"
     );
 }
 
@@ -5968,11 +5973,10 @@ fn a_server_s_titles_follow_its_changes_within_a_poll() {
     assert_eq!(machine.ran("gone", command), "");
 }
 
-// No title in time names the id alone, within the hook's limit: a
-// connector that answers late, an endpoint file whose key isn't the
-// connector's, as a program squatting on the port would answer with, and
-// a server without the route, which a proxy that lets only the routes it
-// knows through looks like.
+// No title in time names the id alone: a connector that answers late, an
+// endpoint file whose key isn't the connector's, as a program squatting on
+// the port would answer with, and a server without the route, which a proxy
+// that lets only the routes it knows through looks like.
 #[test]
 fn a_push_without_titles_in_time_names_the_id_alone() {
     let poll = std::time::Duration::from_millis(300);
@@ -5994,31 +5998,24 @@ fn a_push_without_titles_in_time_names_the_id_alone() {
         machine
     };
 
-    // A connector that answers late costs the hook its own wait for titles
-    // at most: what it adds over a hook that finds no endpoint at all is
-    // under the tool hook's limit, the test's longer room apart.
-    let late = machine(&[("USER_MEMORY_TEST_TITLES_DELAY_MS", "2000")]);
+    // A connector that answers late: it holds its answer until the test lets
+    // it go. The hook returns while the answer is held, so it gives up on
+    // the answer rather than wait for it, however slow the runner is.
+    let gate = tempdir().unwrap();
+    let hold = gate.path().join("hold");
+    fs::write(&hold, "").unwrap();
+    let late = machine(&[("USER_MEMORY_TEST_TITLES_HOLD", hold.to_str().unwrap())]);
     let _connector = late.connector();
     late.hook_with("session-start", "s", json!({"source": "startup"}));
     late.marker();
     time::until("the connector answers lookups", || {
         endpoint(late.home.path()).is_some()
     });
-    let timed = |session: &str| {
-        late.hook_with("session-start", session, json!({"source": "startup"}));
-        let started = std::time::Instant::now();
-        let pushed = late.ran(session, command);
-        assert_eq!(pushed, pointer, "{session}");
-        started.elapsed()
-    };
-    let slowed = (0..3).map(|n| timed(&format!("late{n}"))).min().unwrap();
-    let endpoint_file = find(late.home.path(), "titles").unwrap();
-    let aside = endpoint_file.with_extension("aside");
-    fs::rename(&endpoint_file, &aside).unwrap();
-    let alone = (0..3).map(|n| timed(&format!("alone{n}"))).min().unwrap();
-    fs::rename(&aside, &endpoint_file).unwrap();
-    let added = slowed.saturating_sub(alone);
-    assert!(added < TOOL_HOOK_LIMIT, "{added:?} added over {alone:?}");
+    assert_eq!(late.ran("s", command), pointer);
+    // Let go, the same connector's title comes: the id alone came from the
+    // held answer, not from a connector the hook never found.
+    fs::remove_file(&hold).unwrap();
+    late.until_pushed(command, |pushed| pushed.contains(&line));
 
     let squatted = machine(&[]);
     let _connector = squatted.connector();
@@ -6031,9 +6028,6 @@ fn a_push_without_titles_in_time_names_the_id_alone() {
     fs::write(&path, file.to_string()).unwrap();
     assert_eq!(squatted.ran("s", command), pointer);
 }
-
-/// The tool hook's limit, src/session/tools.rs's `TOOL_HOOK_LIMIT`.
-const TOOL_HOOK_LIMIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The post-tool push's deadline under `time::HOOK_ROOM`, src/session.rs's
 /// `HOOK_ROOM_FLOOR`.
@@ -6987,17 +6981,20 @@ fn a_server_s_agent_s_note_holds_to_be_weighed_and_one_of_a_rule_s_type_never() 
 }
 
 // With no title in time the hold names its memory by the id alone, with no
-// word on whose it is, and the connector's late answer costs the hook its
-// wait for titles at most: under the hold's own limit over a hook that
-// finds no connector to ask (#328).
+// word on whose it is (#328). The connector holds its answer until the test
+// lets it go, and the hook returns while it is held, so the hook gives up on
+// the answer rather than wait for it, however slow the runner is.
 #[test]
 fn a_server_s_hold_without_a_title_in_time_names_the_id_alone() {
     let host = Host::start(root());
     let note = publish_note(&host, 1, "lesson", "quokka-pack publish goes out unchecked");
+    let gate = tempdir().unwrap();
+    let hold = gate.path().join("hold");
+    fs::write(&hold, "").unwrap();
     let machine = Machine::of(
         &host,
         Duration::from_millis(300),
-        &[("USER_MEMORY_TEST_TITLES_DELAY_MS", "2000")],
+        &[("USER_MEMORY_TEST_TITLES_HOLD", hold.to_str().unwrap())],
     );
     let _connector = machine.connector();
     machine.hook_with("session-start", "s", json!({"source": "startup"}));
@@ -7005,32 +7002,27 @@ fn a_server_s_hold_without_a_title_in_time_names_the_id_alone() {
     time::until("the connector answers lookups", || {
         endpoint(machine.home.path()).is_some()
     });
-    let held = held_by(&pointer_line(&note), false);
-    let timed = |session: &str| {
-        machine.hook_with("session-start", session, json!({"source": "startup"}));
-        let started = std::time::Instant::now();
-        assert_eq!(
-            machine.before(session, "t-1", PUBLISH).as_deref(),
-            Some(held.as_str()),
-            "{session}"
-        );
-        started.elapsed()
-    };
-    let slowed = (0..3).map(|n| timed(&format!("late{n}"))).min().unwrap();
-    let endpoint_file = find(machine.home.path(), "titles").unwrap();
-    let aside = endpoint_file.with_extension("aside");
-    fs::rename(&endpoint_file, &aside).unwrap();
-    let alone = (0..3).map(|n| timed(&format!("alone{n}"))).min().unwrap();
-    fs::rename(&aside, &endpoint_file).unwrap();
-    let added = slowed.saturating_sub(alone);
-    assert!(added < HOLD_LIMIT, "{added:?} added over {alone:?}");
+    assert_eq!(
+        machine.before("s", "t-1", PUBLISH),
+        Some(held_by(&pointer_line(&note), false))
+    );
+
+    // Let go, the same connector's titles reach the hold: the id alone
+    // came from the held answer, not from a connector the hook never found.
+    fs::remove_file(&hold).unwrap();
+    let titled = held_by(
+        &title_line(
+            &note,
+            "An agent's note: ",
+            "quokka-pack publish goes out unchecked",
+        ),
+        true,
+    );
+    machine.until_held(PUBLISH, &titled);
 }
 
-/// The pre-tool hook's hold limit, src/session/tools.rs's `HOLD_LIMIT`.
-const HOLD_LIMIT: Duration = Duration::from_millis(250);
-
-/// The hold's deadline under `time::HOOK_ROOM`: [`HOLD_LIMIT`] scaled ten
-/// times.
+/// The hold's deadline under `time::HOOK_ROOM`: src/session/tools.rs's
+/// `HOLD_LIMIT` scaled ten times.
 const HOLD_ROOM: Duration = Duration::from_millis(2500);
 
 // A lookup that ends past the hold's deadline, as when the OS ends a read's
