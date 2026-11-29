@@ -675,12 +675,27 @@ fn the_index_answers_as_reading_every_memory_does_after_every_kind_of_write() {
     .unwrap();
     conn.execute("DELETE FROM memories WHERE id=?1", [active[2].clone()])
         .unwrap();
-    // SQLite fires no delete trigger for the row a REPLACE removes.
+    // SQLite fires no delete trigger for the row a REPLACE removes, so the
+    // store refuses one (#164); another program replaces a memory by
+    // deleting it and inserting the new one.
+    let replacement = [rng.words(2, 5), rng.words(5, 15)];
+    let insert = "INSERT INTO memories(id,memory_type,category,title,content) VALUES ('00000000-0000-4000-8000-000000000000','fact','tools',?1,?2)";
+    assert!(
+        conn.execute(
+            &insert.replacen("INSERT", "INSERT OR REPLACE", 1),
+            [&replacement[0], &replacement[1]],
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("change an existing memory with UPDATE")
+    );
     conn.execute(
-        "INSERT OR REPLACE INTO memories(id,memory_type,category,title,content) VALUES ('00000000-0000-4000-8000-000000000000','fact','tools',?1,?2)",
-        [rng.words(2, 5), rng.words(5, 15)],
+        "DELETE FROM memories WHERE id='00000000-0000-4000-8000-000000000000'",
+        [],
     )
     .unwrap();
+    conn.execute(insert, [&replacement[0], &replacement[1]])
+        .unwrap();
     drop(conn);
     assert_eq!(store.count("search_pending"), 5);
     store.run(&["search", "release"]);

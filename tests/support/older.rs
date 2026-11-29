@@ -40,12 +40,15 @@ pub fn snapshot_statement(n: i64, kind: &str, name: &str) -> String {
 /// Turns a store this binary made back to schema version 11: version 12's
 /// use table, version 14's clock, resets and their trigger, version 13's
 /// views, date index, end records, their triggers and the condition
-/// columns, and version 15's kept pairs go, and the history and the change
-/// counter get version 11's table and triggers.
+/// columns, version 15's kept pairs and version 16's refusals of a replaced
+/// row go, and the history and the change counter get version 11's table
+/// and triggers.
 pub fn back_to_v11(db: &Path) {
     let conn = Connection::open(db).unwrap();
     conn.execute_batch(
-        "DROP TRIGGER memory_pairs_vector_inserted;
+        "DROP TRIGGER memory_not_replaced;
+DROP TRIGGER memory_key_not_taken;
+DROP TRIGGER memory_pairs_vector_inserted;
 DROP TRIGGER memory_pairs_vector_changed;
 DROP TRIGGER memory_pairs_vector_deleted;
 DROP TABLE memory_pairs;
