@@ -1270,6 +1270,7 @@ fn a_refused_body_sent_whole_gets_its_answer_not_a_reset() {
     let cases = [
         ("use", SHARED, 413),
         ("tags", SHARED, 413),
+        ("stopped", SHARED, 413),
         ("use", reader, 403),
         ("import", reader, 403),
         ("export", "not-a-token-not-a-token-not-a-token", 401),
