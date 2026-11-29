@@ -63,7 +63,7 @@ HALF_LIVES = [2.0, 5.0, 10.0]
 ANCHOR_RULES = [False, True]
 # Shapes of memory the report breaks down, and how a delivery is classed.
 SHAPES = ("note", "program note", "trap", "lesson", "decision", "rule", "merged", "look-alike", "carried",
-          "short", "filler")
+          "short", "provenance", "filler")
 HOWS = ("now", "late", "about", "elsewhere")
 # Budgets of #125.
 PUSH_PRECISION = 0.8
@@ -202,8 +202,8 @@ def build(folder, binary, drawn):
     subprocess.run([str(binary), "search"], env=env, check=True, capture_output=True)
     conn = sqlite3.connect(db)
     conn.executemany(
-        "INSERT INTO memories(id,memory_type,category,title,content,context,scope,project) "
-        "VALUES (:id,:type,:category,:title,:content,:context,:scope,:project)",
+        "INSERT INTO memories(id,memory_type,category,title,content,context,evidence,scope,project) "
+        "VALUES (:id,:type,:category,:title,:content,:context,:evidence,:scope,:project)",
         drawn["memories"])
     conn.commit()
     conn.close()

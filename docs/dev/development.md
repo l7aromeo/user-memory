@@ -763,7 +763,10 @@ notes and a rule that name a command's program alone in a code span
 (`` `git` ``, `` `cargo` ``); and whole tasks of five kinds of work, each
 action with the memories it needs then, beside tasks whose early steps or
 prompt share words with a memory that shares only its program with the
-command that follows (`carried`, `short`), which no task needs. A stated
+command that follows (`carried`, `short`), which no task needs, and
+tasks that work in the folders a memory's evidence names, which need it
+only at the command its content names, run by half of them
+(`provenance`). A stated
 share of actions spell their command or path another way (an alias, a
 wrapper, a flag before the subcommand, a path from the root, a script run
 by `./` or through its interpreter), run their command in a line with

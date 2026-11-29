@@ -34,6 +34,11 @@ When a memory is needed, by shape:
   artifacts stay where the runner wrote them; read them back with
   `git -C <folder>`" is no help at `git -C . diff`, however much the
   steps before said about pipelines.
+- a memory whose evidence names the folders a task's steps work in
+  ("provenance"), at the step running the command it names only, which
+  half its tasks never run: "a
+  scan looked in notes/drafts/ and worktrees/acme/" says how it was
+  learned, not that it is about a `cd` into a worktree.
 
 What keeps the benchmark honest:
 - a needed memory names its subject the way a person writes it down, not
@@ -374,6 +379,19 @@ PROGRAM_NOTE = "Before {doing} with `{program}`, {do}; otherwise it {failure}."
 PROGRAM_RULE = "Never run `cargo` while another session builds in the same target folder."
 PROGRAM_SEED = 3020
 
+# Memories whose evidence names two folders a task's steps then work in,
+# and whose title and content name those folders' words in prose, needed
+# only at the command their content names, which half the tasks run
+# (#306): the folders' words, the command, and where each folder sits.
+PROVENANCE_SUBJECTS = [(("drafts", "worktrees"), "vault login"), (("exports", "mirrors"), "sops decrypt"),
+                       (("staging", "caches"), "age keygen"), (("archives", "sandboxes"), "keyctl padd"),
+                       (("snapshots", "vendors"), "op inject"), (("fixtures", "outputs"), "pass show"),
+                       (("backups", "scratch"), "gopass show"), (("uploads", "builds"), "aws-vault exec")]
+PROVENANCE_KEYS = ["deploy key", "signing key", "release token", "registry token", "vault token",
+                   "upload key", "ssh key", "publish token"]
+PROVENANCE_ROOTS = ("notes", "work")
+PROVENANCE_SEED = 306
+
 # Share of a filler memory's words that are the world's common words.
 FILLER_COMMON_SHARE = 0.15
 
@@ -423,6 +441,7 @@ class World:
         self._split_probes()
         self._carried(seed)
         self._short(seed)
+        self._provenance(seed)
         self._filler()
         rng.shuffle(self.memories)
 
@@ -442,7 +461,7 @@ class World:
         return text[0].upper() + text[1:] if not text.startswith("`") else text
 
     def _memory(self, kind, memory_type, category, title, content, project, context="",
-                points=None, about=None, anchored=False, rng=None):
+                points=None, about=None, anchored=False, rng=None, evidence=""):
         """A memory. Each point says what it is `about` (a subject such as
         ["command", "git", "tag"], or None) and whether it names that as
         written, so an anchor can match (`anchored`). Its id comes from
@@ -451,7 +470,7 @@ class World:
             "id": str(uuid.UUID(int=(rng or self.rng).getrandbits(128), version=4)),
             "shape": kind, "type": memory_type, "category": category,
             "title": title[:scale.TITLE_CHARS].rstrip(), "content": content,
-            "context": context, "scope": "project" if project else "global",
+            "context": context, "evidence": evidence, "scope": "project" if project else "global",
             "project": project,
             "points": points or [{"start": 0, "end": len(content), "about": about,
                                   "anchored": anchored}],
@@ -727,6 +746,41 @@ class World:
             for subject in ("command", "rule", "trap"):
                 self._needs_at(needs, 1, (subject, program, sub))
             self.tasks.append({"id": f"short-{n}", "kind": "research", "project": PROJECT,
+                               "session": n % SESSIONS, "unnamed": False, "actions": actions,
+                               "needs": needs})
+
+    def _provenance(self, seed):
+        """Tasks that work in two folders, half of them then running a
+        command, each with a memory whose evidence names both folders and
+        whose content names their words and the command: needed at the
+        command only."""
+        rng = random.Random(seed + PROVENANCE_SEED)
+        name = PROJECT.rsplit("/", 1)[-1]
+        for n, (((first, second), line), thing) in enumerate(zip(PROVENANCE_SUBJECTS, PROVENANCE_KEYS)):
+            program, sub = line.split()
+            near, far = (f"{root}/{folder}" for root, folder in zip(PROVENANCE_ROOTS, (first, second)))
+            text = (f"Laptops never load the {thing}. The release script scans {first} and {second} for it "
+                    f"before each deploy and loads it with `{line} {name}-deploy`.")
+            m = self._memory("provenance", "fact", "workflow", f"{name} {thing}: only the release machine loads it",
+                             text, PROJECT, about=["command", program, sub], anchored=True, rng=rng,
+                             evidence=f"2026-11-20: a scan looked in {near}/ and {far}/{name}/ and found no copy.")
+            release = f"{rng.randint(1, 9)}.{rng.randint(0, 9)}.{rng.randint(0, 9)}"
+            actions = [
+                {"kind": "prompt", "failed": False, "about": ["work", "release"],
+                 "text": f"Write the notes for release {release} and check the build"},
+                {"kind": "command", "failed": False, "about": ["work", "provenance"],
+                 "text": f"cd {far}/{name}/a && bunx tsc --noEmit -p tsconfig.json"},
+                {"kind": "command", "failed": False, "about": ["work", "provenance"],
+                 "text": f"cat > {near}/release-{release}/msg.txt <<'EOF'\nRelease {release}\nEOF"},
+            ]
+            # Half the tasks then run the memory's command, which needs it;
+            # in the rest no step does, so a delivery is about something else.
+            needs = []
+            if n % 2 == 0:
+                actions.append({"kind": "command", "failed": False, "about": ["command", program, sub],
+                                "text": f"{line} {name}-deploy"})
+                needs.append({"action": 3, "memory": m["id"], "point": 0, "subject": "command"})
+            self.tasks.append({"id": f"provenance-{n}", "kind": "release", "project": PROJECT,
                                "session": n % SESSIONS, "unnamed": False, "actions": actions,
                                "needs": needs})
 
