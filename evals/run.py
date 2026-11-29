@@ -1962,16 +1962,27 @@ EARLIER_SESSION = "claude:session/earlier-{n}"
 def seed_use(sandbox, use):
     """Writes the `memory_use` rows of `use`: its `sessions` earlier
     sessions each read the seed `memory` for `project`, as their hooks would
-    have sent it (#123). A store from before the table, as main's binary
-    makes, gets nothing: it never reads use."""
+    have sent it (#123). Each session is one write, and on a store with
+    `seq` it takes the next `use_clock` value, as the binary's
+    `write_uses` does, so the rows read back in session order. A store from
+    before `seq` (an older binary's) gets its rows without one, and a store
+    from before the table gets nothing: it never reads use."""
     conn = sqlite3.connect(sandbox.db)
     with conn:
-        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='memory_use'").fetchone():
-            conn.executemany(
-                "INSERT INTO memory_use (memory,project,origin,at,read,recorded,shown) "
-                "VALUES (?1,?2,?3,datetime('now'),1,0,0)",
-                [(sandbox.ids[use["memory"]], use["project"], EARLIER_SESSION.format(n=n))
-                 for n in range(1, use["sessions"] + 1)])
+        columns = {name for (_, name, *_) in conn.execute("PRAGMA table_info(memory_use)")}
+        for n in range(1, use["sessions"] + 1) if columns else ():
+            row = (sandbox.ids[use["memory"]], use["project"], EARLIER_SESSION.format(n=n))
+            if "seq" in columns:
+                (seq,) = conn.execute(
+                    "INSERT INTO use_clock(id,seq) VALUES (1,1) "
+                    "ON CONFLICT(id) DO UPDATE SET seq=seq+1 RETURNING seq").fetchone()
+                conn.execute(
+                    "INSERT INTO memory_use (memory,project,origin,at,read,recorded,shown,seq) "
+                    "VALUES (?1,?2,?3,datetime('now'),1,0,0,?4)", (*row, seq))
+            else:
+                conn.execute(
+                    "INSERT INTO memory_use (memory,project,origin,at,read,recorded,shown) "
+                    "VALUES (?1,?2,?3,datetime('now'),1,0,0)", row)
     conn.close()
 
 
