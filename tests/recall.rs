@@ -944,6 +944,74 @@ fn a_windows_path_read_through_the_shell_reaches_what_a_read_of_it_reaches() {
     assert_eq!(other, "");
 }
 
+// A memory names a path whichever separator it writes, as a command does
+// on Windows (#323).
+#[test]
+fn a_memory_writing_a_path_with_backslashes_reaches_a_step_on_that_path() {
+    let home = Home::new();
+    let deploy = home.record(
+        "Deploys need a token",
+        r"`.\scripts\deploy.sh` fails without a token in the environment.",
+        &[],
+    );
+    let release = home.record(
+        "Releases need a tag",
+        r"`.\scripts\release.sh` fails without a tag on the commit.",
+        &[],
+    );
+    let rg = home.record(
+        "The ripgrep on PATH is too old",
+        r"Search with `C:\tools\rg.exe`; the ripgrep on PATH predates multiline mode.",
+        &[],
+    );
+    home.record(
+        "git status shows the branch first",
+        "`git status --short` lists changes.",
+        &[],
+    );
+    let memories = [&deploy, &release, &rg];
+    let windows = |session: &str, line: &str| {
+        let payload = json!({"session_id": session, "cwd": r"C:\Users\dev\proj",
+                             "hook_event_name": "PostToolUse", "tool_name": "PowerShell",
+                             "tool_input": {"command": line}, "tool_response": {}});
+        home.push("claude", &payload).1
+    };
+    let mut wrong = Vec::new();
+    for (n, (on_windows, line, expected)) in [
+        (false, "./scripts/deploy.sh", Some(&deploy)),
+        (false, "scripts/deploy.sh", Some(&deploy)),
+        (false, "bash scripts/deploy.sh", Some(&deploy)),
+        (true, r".\scripts\deploy.sh", Some(&deploy)),
+        (
+            true,
+            r"C:\Users\dev\proj\scripts\release.sh --tag",
+            Some(&release),
+        ),
+        (true, r"& C:\tools\rg.exe -U token src", Some(&rg)),
+        (false, "C:/tools/rg.exe -U token src", Some(&rg)),
+        (false, "rg -U token src", None),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let session = format!("s{n}");
+        home.start(&session, "startup");
+        let pushed = if on_windows {
+            windows(&session, line)
+        } else {
+            home.run(&session, line)
+        };
+        let got: Vec<&String> = memories
+            .into_iter()
+            .filter(|id| pushed.contains(short(id)))
+            .collect();
+        if got != expected.into_iter().collect::<Vec<_>>() {
+            wrong.push((line, got));
+        }
+    }
+    assert!(wrong.is_empty(), "wrong after {wrong:?}");
+}
+
 #[test]
 fn an_agents_note_is_labelled_as_one() {
     let home = Home::new();

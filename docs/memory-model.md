@@ -349,7 +349,8 @@ passages are worked out again whenever the memory is indexed.
   not which steps it is about, so a path named only there anchors no step
   under it; its words still count for search.
 - A passage's anchors match only as written: code spans, words shaped like
-  a path or file name, identifiers (`snake_case`, `a::b`, `camelCase`), and
+  a path or file name (written with `/`, whichever separator the memory
+  uses), identifiers (`snake_case`, `a::b`, `camelCase`), and
   a command's name with its next word unless that is a flag (`git stash`),
   or with the first word after its flags (`git -C <repo> push` names
   `git push`, as the command does). A code span holding a program alone
