@@ -1,11 +1,11 @@
 # Review and consolidate memories
 
-1. Call `review`. Inside a project, pass `projects` with the projects the session start's `Projects:` line lists, the folder's own, the listed and the linked ones (or the output of `user-memory project-id`), so their memories are reviewed with the global ones; list more projects to review them too. Raise `max_groups` (up to 20) if the user wants more groups.
+1. Call `review`. Inside a project, pass `projects` with the projects the session start's `Projects:` line names (or the output of `user-memory project-id`), so their memories are reviewed with the global ones; list more projects to review them too. Raise `max_groups` (up to 20) if the user wants more groups.
    On a client of a memory server, a first review of a large store with vectors can take longer than the connector waits, and is answered ``The memory server at … did not answer``. Ask the user to run `user-memory review` once on the server's machine; reviews through the server are quick after that.
 2. Present each group by kind, with each member's id, type, scope and a short paraphrase of its content:
    - `recent`: the rules added or changed in the last 30 days, then the memories agents recorded in that time. Session start sends the user here when a rule is new.
    - `ended`: memories whose condition ended in the last 30 days, each with `ended` (when, how, the evidence and the conversation). A memory out of force by its condition is in no other group but these.
-   - `stopped`: agents' notes that no longer hold a command back, because agents ran the held command again, unchanged, in several sessions in a row; each member's `overrides` says in how many.
+   - `stopped`: agents' notes that no longer hold a command back, because agents ran the held command again, unchanged, in several sessions in a row; each member's `overrides` says in how many. A hold is the pre-tool hook stopping a shell command once, with the note as the reason, and running it again means the agent's very next tool call is the same command, unchanged ([held back before it runs](https://github.com/l7aromeo/user-memory/blob/main/docs/how-it-works.md#held-back-before-it-runs)).
    - `duplicate`: the same memory recorded more than once in one scope.
    - `redundant`: a project memory that repeats a global one.
    - `shared`: the same rule as project memories in several projects, with no global memory covering them. Each project still needs its copy.
