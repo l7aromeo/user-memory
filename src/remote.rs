@@ -582,7 +582,8 @@ pub async fn host(options: HostOptions) -> Result<()> {
         .merge(own_token)
         .layer(middleware::from_fn_with_state(gate, gate::authenticate))
         .route("/", get(move || health.clone().answer()))
-        .fallback(|| async { StatusCode::NOT_FOUND });
+        .fallback(|| async { StatusCode::NOT_FOUND })
+        .layer(middleware::from_fn(linger::close_unread));
     println!("Listening: http://{address}/mcp");
     eprintln!("Access-token file: {}", token_file.display());
     // Connections still closing linger no more once the server stops.
