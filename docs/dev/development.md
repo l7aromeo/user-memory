@@ -840,9 +840,12 @@ what a forget adds when three scopes' files hold the memory (budget:
 whether the prompt hook builds a missing base within `PROMPT_LIMIT`; and,
 with the store served by `host` on loopback to a client in a throwaway
 home, session start downloading its base against finding it (budget:
-session start's `LIMIT`), the base's size, and how long a forget on the
-server takes to leave the client's files with its connector running
-(budget: three of `REMOTE_MARKER_POLL`).
+session start's `LIMIT`), the base's size, the tool hook pushing a
+memory's title from the connector (budget: `TOOL_HOOK_LIMIT`), the
+pre-tool hook holding back the command that memory names by its title
+(budget: `HOLD_LIMIT`), and how long a forget on the server takes to
+leave the client's files with its connector running (budget: three of
+`REMOTE_MARKER_POLL`).
 `--check-cost` fails when any is past its budget. CI runs it on macOS,
 Linux and Windows.
 

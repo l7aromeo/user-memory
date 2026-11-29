@@ -952,16 +952,17 @@ def read_shared(path):
         return file.read()
 
 
-def served(binary, folder, tool_limit):
-    """#180's and #292's costs through the real binary, with the store in
-    `folder` served by `host` on loopback to a client in a throwaway home:
-    session start downloading its scope's base against finding it, the
-    base's size, the tool hook pushing a memory's title from the connector
-    (`pair`ed, against `tool_limit`), and how long a forget on the server
-    takes to leave the client's files with a connector running. Returns
-    session start's medians downloading and finding, the base's bytes, the
-    title push's set (`hook_set`), and the forget's time (None when the
-    words never left)."""
+def served(binary, folder, tool_limit, hold_limit):
+    """#180's, #292's and #328's costs through the real binary, with the
+    store in `folder` served by `host` on loopback to a client in a
+    throwaway home: session start downloading its scope's base against
+    finding it, the base's size, the tool hook pushing a memory's title from
+    the connector (`pair`ed, against `tool_limit`), the pre-tool hook
+    holding back the command it names by that title (against `hold_limit`),
+    and how long a forget on the server takes to leave the client's files
+    with a connector running. Returns session start's medians downloading
+    and finding, the base's bytes, the title push's and the hold's sets
+    (`hook_set`), and the forget's time (None when the words never left)."""
     server = folder / "server"
     server.mkdir()
     shutil.copy(folder / "home" / "memories.sqlite3", server / "memories.sqlite3")
@@ -998,19 +999,21 @@ def served(binary, folder, tool_limit):
             return (time.perf_counter() - began) * 1000
 
         def tool_said(event, session, cwd, **extra):
-            """The client's post-tool hook's time and the text it added to
-            the context; with no `session`, it returns before it reads its
-            session."""
+            """The client's tool hook's time and what it said: the text a
+            post-tool hook added to the context, or a pre-tool hook's hold;
+            with no `session`, it returns before it reads its session."""
             payload = {"cwd": str(cwd), "hook_event_name": event, **extra}
             if session is not None:
                 payload["session_id"] = session
+            hook = {"PreToolUse": "pre-tool-use", "PostToolUse": "post-tool-use"}[event]
             began = time.perf_counter()
-            out = subprocess.run([str(binary), "post-tool-use", "--client", "claude"], env=env,
+            out = subprocess.run([str(binary), hook, "--client", "claude"], env=env,
                                  check=True, capture_output=True, input=json.dumps(payload), text=True)
             took = (time.perf_counter() - began) * 1000
             # The text itself, not its JSON, whose quotes are escaped.
             said = json.loads(out.stdout) if out.stdout.strip() else {}
-            return took, said.get("hookSpecificOutput", {}).get("additionalContext", "")
+            output = said.get("hookSpecificOutput", {})
+            return took, output.get("additionalContext") or output.get("permissionDecisionReason", "")
 
         starts = {"downloading": [], "finding": []}
         for n in range(SESSION_PAIRS):
@@ -1034,6 +1037,7 @@ def served(binary, folder, tool_limit):
             start(f"warm{n}")
         for n in range(HOOK_RUNS):
             start(f"titled{n}")
+            start(f"held{n}")
         out = subprocess.run([str(binary), "record", "--type", "procedure", "--category", "build",
                               "--title", "Zircon tally", "--content", f"Run `{word}` before counting.",
                               "--scope", "global"], env=env, check=True, capture_output=True, text=True)
@@ -1082,6 +1086,19 @@ def served(binary, folder, tool_limit):
             if done and n:
                 titled.append((took, base))
 
+        # The pre-tool hook about to run the memory's command, each run in a
+        # session of its own, so each holds it back by its title.
+        holding, held_missed = [], []
+        hold_call = {"tool_name": "Bash", "tool_input": {"command": word}}
+        for n in range(HOOK_RUNS):
+            took, out, base = pair(tool_said, n, "PreToolUse", f"held{n}", cwd, **hold_call)
+            done = push_checked(out, title, took, base, hold_limit, held_missed)
+            if done is None:
+                raise SystemExit(f"a pre-tool hook did not hold the command back by the memory's "
+                                 f"title in {took:.1f} ms, within its {hold_limit} ms limit: {out!r}")
+            if done and n:
+                holding.append((took, base))
+
         subprocess.run([str(binary), "forget", memory], env=env, check=True, capture_output=True)
         forgot = time.perf_counter()
         left = None
@@ -1091,7 +1108,7 @@ def served(binary, folder, tool_limit):
                 break
             time.sleep(0.05)
         return (statistics.median(starts["downloading"]), statistics.median(starts["finding"]),
-                size, hook_set(titled, missed), left)
+                size, hook_set(titled, missed), hook_set(holding, held_missed), left)
     finally:
         for process in (connector, host):
             if process:
@@ -1118,7 +1135,8 @@ HOOK_WHAT = {"tool": "the tool hook pushing nothing", "push": "the tool hook pus
              "looked_up": "the tool hook looking a tag up",
              "hold": "the pre-tool hook holding a command back",
              "prompted": "the prompt hook pushing a memory",
-             "titled": "the tool hook pushing a server memory's title"}
+             "titled": "the tool hook pushing a server memory's title",
+             "served_hold": "the pre-tool hook holding a command back by a server memory's title"}
 # How each hook line is reported: the hook, and what its runs do.
 HOOK_SAYS = {"tool": ("tool hook  ", "after a change, nothing pushed"),
              "push": ("tool hook  ", "after a change, pushing the memory its command names"),
@@ -1129,7 +1147,9 @@ HOOK_SAYS = {"tool": ("tool hook  ", "after a change, nothing pushed"),
              "hold": ("pre-tool hook", "after a change, holding back the command a memory names"),
              "prompted": ("prompt hook", "after a change, pushing the memory its words name"),
              "titled": ("tool hook  ", "on a server's client, pushing the title of the memory its "
-                                       "command names")}
+                                       "command names"),
+             "served_hold": ("pre-tool hook", "on a server's client, holding back the command a "
+                                              "memory names by its title")}
 
 
 def hook_limits(tool_limit, hold_limit, prompt_limit):
@@ -1254,14 +1274,16 @@ def cost(found, seed, size, keep, drawn):
         print(f"  prompt hook {kept['prompt']:6.1f} ms building a missing base: "
               f"{'built' if kept['built_at_prompt'] else 'NOT built'} "
               f"(limit {prompt_limit} ms)")
-        downloading, finding, base_bytes, titled, left = served(found["user-memory"], folder,
-                                                                tool_limit)
+        downloading, finding, base_bytes, titled, served_hold, left = served(
+            found["user-memory"], folder, tool_limit, hold_limit)
         poll = rust_ms("src/remote/marker.rs", "REMOTE_MARKER_POLL")
         print(f"  a server's client: session start median {downloading:6.1f} ms downloading its base "
               f"({base_bytes / 1e6:.1f} MB), {finding:6.1f} ms finding it ({SESSION_PAIRS} pairs, "
               f"limit {rust_ms('src/session.rs', 'LIMIT')} ms)")
         print_hook_line("titled", [titled], tool_limit)
         titled_verdict = hook_verdict([titled], tool_limit)
+        print_hook_line("served_hold", [served_hold], hold_limit)
+        hold_verdict = hook_verdict([served_hold], hold_limit)
         print(f"  a server's client: a forget left its files in "
               f"{'never' if left is None else f'{left:.0f} ms'} "
               f"(limit {FORGET_LEFT_POLLS} polls of {poll} ms)")
@@ -1275,7 +1297,7 @@ def cost(found, seed, size, keep, drawn):
                   f"largest {samples[-1]:6.1f} ms")
         served_ok = (downloading <= rust_ms("src/session.rs", "LIMIT")
                      and left is not None and left <= FORGET_LEFT_POLLS * poll
-                     and not titled_verdict["over"])
+                     and not titled_verdict["over"] and not hold_verdict["over"])
         return (worst, share, kept, limits, start, served_ok)
 
 
@@ -1338,8 +1360,8 @@ def main():
             over = True
         if args.check_cost and not served_ok:
             print("a server's client downloaded its base past session start's limit, pushed a "
-                  "memory's title past the tool hook's, or a forget did not leave its files "
-                  "within the polls allowed")
+                  "memory's title past the tool hook's, held a command back past the hold's, "
+                  "or a forget did not leave its files within the polls allowed")
             over = True
         return 1 if over else 0
     if args.sweep:
