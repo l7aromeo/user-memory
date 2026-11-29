@@ -42,6 +42,24 @@ fn skill_files() -> Vec<(String, String)> {
     files
 }
 
+/// The docs pages on GitHub the skill may link to; tests/docs.rs checks
+/// each such link's file and heading.
+const DOCS_PAGES: &str = "https://github.com/l7aromeo/user-memory/blob/main/docs/";
+
+/// The links in `text` that reach neither one of the skill's files,
+/// `names`, nor a page under [`DOCS_PAGES`].
+fn stray_links<'a>(text: &'a str, names: &BTreeSet<&str>) -> Vec<&'a str> {
+    text.match_indices("](")
+        .map(|(at, _)| {
+            let rest = &text[at + 2..];
+            &rest[..rest.find(')').unwrap()]
+        })
+        .filter(|target| !names.contains(target) && !target.starts_with(DOCS_PAGES))
+        .collect()
+}
+
+/// An installed skill has no docs/ beside it, so it links only to its own
+/// files or to docs URLs that tests/docs.rs checks.
 #[test]
 fn the_skill_has_valid_frontmatter_and_links_only_to_its_own_files() {
     let files = skill_files();
@@ -76,11 +94,29 @@ fn the_skill_has_valid_frontmatter_and_links_only_to_its_own_files() {
     assert!(!description.is_empty() && description.chars().count() <= 1024);
     assert!(description.contains("Not for ordinary recall or recording"));
     for (file, text) in &files {
-        for (_, rest) in text.match_indices("](").map(|(i, _)| ("", &text[i + 2..])) {
-            let target = &rest[..rest.find(')').unwrap()];
-            assert!(names.contains(target), "{file} links to {target}");
-        }
+        let strays = stray_links(text, &names);
+        assert!(strays.is_empty(), "{file} links to {strays:?}");
     }
+}
+
+#[test]
+fn a_skill_link_outside_its_files_and_the_docs_is_refused() {
+    let names = BTreeSet::from(["review.md"]);
+    let text = "[a](review.md) \
+        [b](https://github.com/l7aromeo/user-memory/blob/main/docs/privacy.md#what-is-stored) \
+        [c](../../docs/privacy.md) \
+        [d](https://github.com/l7aromeo/user-memory/blob/main/README.md) \
+        [e](https://github.com/l7aromeo/user-memory/blob/main/docsx/a.md) \
+        [f](https://example.com/docs/a.md)";
+    assert_eq!(
+        stray_links(text, &names),
+        [
+            "../../docs/privacy.md",
+            "https://github.com/l7aromeo/user-memory/blob/main/README.md",
+            "https://github.com/l7aromeo/user-memory/blob/main/docsx/a.md",
+            "https://example.com/docs/a.md",
+        ]
+    );
 }
 
 /// What the binary offers: tools with their parameters, values that
