@@ -6913,6 +6913,36 @@ fn a_server_s_rule_holds_a_command_once_by_its_title_and_its_outcome_reaches_the
     );
 }
 
+// A server's memory holds the command its target names, as a local store's
+// does (#326): its text names no command, so only the target's anchor in
+// the delivery files the server sends reaches it, and a command the target
+// leaves out runs.
+#[test]
+fn a_server_s_memory_holds_the_command_its_target_names() {
+    let host = Host::start(root());
+    let rule = record_on(
+        &host,
+        1,
+        json!({"type":"preference","category":"build","title":"Match the manifest to the changelog","content":"The manifest's version matches the changelog's top entry.","reason":"Because","scope":"global","user_confirmed":true,"applies_to":[{"command":"quokka-pack publish"}]}),
+    );
+    let machine = Machine::of(&host, Duration::from_millis(300), &[]);
+    let _connector = machine.connector();
+    machine.hook_with("session-start", "s", json!({"source": "startup"}));
+    machine.marker();
+    let held = held_by(
+        &title_line(&rule, "", "Match the manifest to the changelog"),
+        false,
+    );
+    machine.until_held(PUBLISH, &held);
+
+    machine.hook_with("session-start", "other", json!({"source": "startup"}));
+    assert_eq!(machine.before("other", "t-1", "quokka-pack verify"), None);
+    assert_eq!(
+        machine.before("other", "t-2", "quokka-pack publish --tag next"),
+        Some(held)
+    );
+}
+
 // An agent's note holds marked as one, to be weighed; an agent's note of a
 // rule's type, which reads as the user's wish, never holds, as on a local
 // store (#118, #328).
