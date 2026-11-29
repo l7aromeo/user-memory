@@ -976,18 +976,22 @@ mod tests {
         assert!(started.elapsed() >= REFUSED_READ_WAIT, "tried again first");
         drop(held);
         assert_eq!(files.voided().unwrap(), Vec::<String>::new(), "gone");
-        // A delete that ends within the wait: the read finds no file.
-        files.void(&lock, &["named.index".to_owned()]).unwrap();
-        let held = crate::platform::windows::pending_delete(&files.void_path());
-        let ends = std::thread::spawn(move || {
-            std::thread::sleep(REFUSED_READ_WAIT / 4);
-            drop(held);
-        });
-        assert_eq!(
-            read(&files.void_path()).unwrap_err().kind(),
-            io::ErrorKind::NotFound
-        );
-        ends.join().unwrap();
+        // A delete that ends once the read has been refused: the read finds
+        // no file, however long the runner stalls the thread that ends it.
+        for stall in [Duration::ZERO, REFUSED_READ_WAIT * 2] {
+            files.void(&lock, &["named.index".to_owned()]).unwrap();
+            let held = crate::platform::windows::pending_delete(&files.void_path());
+            let ends = std::thread::spawn(move || {
+                std::thread::sleep(REFUSED_READ_WAIT / 4 + stall);
+                drop(held);
+            });
+            assert_eq!(
+                read(&files.void_path()).unwrap_err().kind(),
+                io::ErrorKind::NotFound,
+                "stalled {stall:?}"
+            );
+            ends.join().unwrap();
+        }
     }
 
     #[test]
