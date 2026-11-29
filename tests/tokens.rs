@@ -6,6 +6,8 @@
     reason = "integration tests may unwrap: a failed unwrap is a failed test"
 )]
 
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/sandbox.rs"]
 mod sandbox;
 use sandbox::Sandboxed;
@@ -59,6 +61,10 @@ struct Host {
     root: TempDir,
     child: Option<Child>,
     address: String,
+    /// What the host listens on: `127.0.0.1:0`, a port the system picks at
+    /// the bind, unless a test checks the address once the host is stopped
+    /// (see [`Host::stoppable`]).
+    listen: String,
 }
 
 /// An HTTP answer: status, `WWW-Authenticate` and body.
@@ -74,6 +80,19 @@ impl Host {
     }
 
     fn start_with(env: &[(&str, &str)]) -> Self {
+        Self::start_on("127.0.0.1:0".to_owned(), env)
+    }
+
+    /// [`Host::start`], on a port [`port::closed_port`] reserves below the
+    /// system's ephemeral range, for a test that calls the address once the
+    /// host is stopped: a port the system picked could by then be another
+    /// test's port-0 server's (#244), and a port-0 bind is never given this
+    /// one.
+    fn stoppable() -> Self {
+        Self::start_on(format!("127.0.0.1:{}", port::closed_port()), &[])
+    }
+
+    fn start_on(listen: String, env: &[(&str, &str)]) -> Self {
         let root = tempdir().unwrap();
         fs::create_dir_all(root.path().join("data")).unwrap();
         fs::write(root.path().join("access-token"), SHARED).unwrap();
@@ -81,6 +100,7 @@ impl Host {
             root,
             child: None,
             address: String::new(),
+            listen,
         };
         host.serve(env);
         host
@@ -93,7 +113,7 @@ impl Host {
         command.args([
             "host",
             "--listen",
-            "127.0.0.1:0",
+            host.listen.as_str(),
             "--db",
             host.db().to_str().unwrap(),
             "--token-file",
@@ -1582,7 +1602,8 @@ fn health(host: &Host) -> Output {
 /// than opening the store for every caller.
 #[test]
 fn the_health_check_needs_no_token_and_fails_while_the_store_cannot_open() {
-    let mut host = Host::start();
+    // It checks that nothing answers once the host is stopped.
+    let mut host = Host::stoppable();
     // A store from another schema version, as after a newer binary
     // migrated it, cannot be opened.
     let store = Connection::open(host.db()).unwrap();
