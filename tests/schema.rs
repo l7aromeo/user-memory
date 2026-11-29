@@ -464,6 +464,76 @@ fn a_damaged_store_migrates_only_after_repair_and_keeps_every_memory() {
 // memory's resets where its rows' times put them: a row in the same
 // second as the change still counts as after it, as it did, and one a
 // second before does not (#240).
+/// Every trigger of the store at `db`, by name, with its SQL.
+fn triggers(db: &Path) -> std::collections::BTreeMap<String, String> {
+    let conn = Connection::open(db).unwrap();
+    let mut statement = conn
+        .prepare("SELECT name,sql FROM sqlite_master WHERE type='trigger'")
+        .unwrap();
+    statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+// Version 18 rebuilds the history's table for its new operation: a
+// version 17 store holding an event of every operation keeps each row as
+// it was, and every trigger with the same SQL, gaining only the two that
+// keep a decline; the rebuilt table takes the new operation.
+#[test]
+fn migrating_to_version_18_keeps_every_event_and_trigger() {
+    let dir = tempdir().unwrap();
+    let db = store_from_snapshot(dir.path(), 17);
+    let conn = Connection::open(&db).unwrap();
+    let snapshot = fs::read_to_string(snapshots().join("v17.sql")).unwrap();
+    let list = snapshot.split("op IN (").nth(1).unwrap();
+    let ops: Vec<&str> = list[..list.find(')').unwrap()]
+        .split(',')
+        .map(|op| op.trim_matches('\''))
+        .collect();
+    assert_eq!(ops.len(), 14, "{ops:?}");
+    for (n, op) in ops.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO memory_events (memory_id,at,last_at,count,op,origin,client,before,imported) VALUES ('1a2b3c4d-1111-4aaa-8aaa-000000000001',?2,?2,?3,?1,'chat/every','cli',json_object('n',?3),CASE WHEN ?1='import' THEN 'file.json@2026-10-01T00:00:00Z' END)",
+            rusqlite::params![op, format!("2026-10-{:02} 10:00:00", n + 1), i64::try_from(n + 1).unwrap()],
+        )
+        .unwrap();
+    }
+    drop(conn);
+    let events = history(&db).unwrap();
+    let before = triggers(&db);
+    let out = migrate(dir.path(), &db, 17);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(history(&db).unwrap(), events, "every event kept as it was");
+    let after = triggers(&db);
+    for (name, sql) in &before {
+        assert_eq!(after.get(name), Some(sql), "{name} kept with its SQL");
+    }
+    let added: Vec<&String> = after
+        .keys()
+        .filter(|name| !before.contains_key(*name))
+        .collect();
+    assert_eq!(
+        added,
+        ["memory_event_no_targets", "memory_no_targets_cleared"]
+    );
+    let conn = Connection::open(&db).unwrap();
+    conn.execute(
+        "INSERT INTO memory_no_targets(memory) VALUES ('1a2b3c4d-1111-4aaa-8aaa-000000000001')",
+        [],
+    )
+    .unwrap();
+    let op: String = conn
+        .query_row(
+            "SELECT op FROM memory_events ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(op, "no_targets");
+}
+
 #[test]
 fn migrating_to_version_14_orders_use_by_time_and_keeps_every_count() {
     let dir = tempdir().unwrap();
