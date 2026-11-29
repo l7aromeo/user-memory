@@ -12,7 +12,10 @@ pub(crate) fn parsed(path: &str) -> syn::File {
     syn::parse_file(&text).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
 }
 
-/// Every struct in src/memory.rs and src/memory/, by name.
+/// Every struct a tool call can deserialize into, in src/memory.rs and
+/// src/memory/, by name. Structs that derive no `Deserialize` are no tool's
+/// input and are left out, so one may share a name with a tool's input; two
+/// that both derive it may not, since a tool's struct is found by name.
 pub(crate) fn memory_structs() -> BTreeMap<String, syn::ItemStruct> {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/memory");
     let mut files = vec!["src/memory.rs".to_owned()];
@@ -22,14 +25,40 @@ pub(crate) fn memory_structs() -> BTreeMap<String, syn::ItemStruct> {
             files.push(format!("src/memory/{name}"));
         }
     }
-    files
+    let mut structs = BTreeMap::new();
+    for item in files.iter().flat_map(|file| parsed(file).items) {
+        let syn::Item::Struct(item) = item else {
+            continue;
+        };
+        if !derives_deserialize(&item) {
+            continue;
+        }
+        let name = item.ident.to_string();
+        assert!(
+            structs.insert(name.clone(), item).is_none(),
+            "two structs named {name} derive Deserialize in src/memory; rename one"
+        );
+    }
+    structs
+}
+
+/// Whether `item` has `Deserialize` among its derives.
+fn derives_deserialize(item: &syn::ItemStruct) -> bool {
+    item.attrs
         .iter()
-        .flat_map(|file| parsed(file).items)
-        .filter_map(|item| match item {
-            syn::Item::Struct(item) => Some((item.ident.to_string(), item)),
-            _ => None,
+        .filter(|attr| attr.path().is_ident("derive"))
+        .any(|attr| {
+            let mut found = false;
+            let _ = attr.parse_nested_meta(|meta| {
+                found |= meta
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|s| s.ident == "Deserialize");
+                Ok(())
+            });
+            found
         })
-        .collect()
 }
 
 /// The name of the last segment of `ty`'s path: `memory::Read` is `Read`.
