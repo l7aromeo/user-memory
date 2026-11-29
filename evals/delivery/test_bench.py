@@ -32,6 +32,14 @@ class Decisions(unittest.TestCase):
         self.assertEqual(metrics.decisions(candidate("a", 1.99), BARS, "file"), set())
         self.assertEqual(metrics.decisions(candidate("a", 9, fired=False), BARS, "file"), set())
 
+    def test_a_target_that_names_the_step_pushes_and_holds_whatever_the_bars(self):
+        named = {**candidate("a", 0.1), "by_target": True}
+        self.assertEqual(metrics.decisions(named, BARS, "file"), {"push"})
+        self.assertEqual(metrics.decisions({**named, "failed": True}, BARS, "file"), {"push", "failure"})
+        self.assertEqual(metrics.decisions({**named, "held_by_target": True}, BARS, "command"),
+                         {"push", "hold"})
+        self.assertEqual(metrics.decisions(candidate("a", 0.1), BARS, "file"), set())
+
     def test_the_anchor_rule_lets_only_anchored_passages_push(self):
         bars = {**BARS, "anchor": True}
         self.assertEqual(metrics.decisions(candidate("a", 5), bars, "prompt"), set())
@@ -448,7 +456,10 @@ class Generator(unittest.TestCase):
             world.BUSY_NEEDED, world.BUSY_REPEATS = saved
         # The memories drawn before the tasks are the same; filler after them differs.
         drawn_first = ("note", "trap", "lesson", "decision", "rule", "start rule", "essential", "merged")
-        structured = lambda drawn: sorted(m["id"] for m in drawn["memories"] if m["shape"] in drawn_first)
+        # A note given targets is one of them; which notes are depends on
+        # the needs.
+        structured = lambda drawn: sorted(m["id"] for m in drawn["memories"]
+                                          if m["shape"] in drawn_first or m["shape"].startswith("targeted "))
         self.assertEqual(structured(base), structured(varied))
         runs = [a for t in varied["tasks"] for a in t["actions"] if a.get("busy")]
         repeats = [a for a in runs if a["repeat"]]
@@ -477,6 +488,33 @@ class Generator(unittest.TestCase):
             self.assertEqual([n["action"] for n in task["needs"]], [0] * len(task["needs"]))
         kinds = Counter(t["kind"] for t in drawn["tasks"])
         self.assertEqual(set(kinds), set(world.KINDS))
+
+
+class Targeted(unittest.TestCase):
+    def test_targets_go_to_needed_notes_and_leave_the_rest_of_the_world_as_drawn(self):
+        for size in (50, 1_000):
+            drawn = world.generate(11, size)
+            saved = world.World._targeted
+            try:
+                world.World._targeted = lambda self, seed: None
+                plain = world.generate(11, size)
+            finally:
+                world.World._targeted = saved
+            # The same memories in the same order, and the same tasks.
+            keep = lambda m: (m["id"], m["title"], m["content"], m["context"], m["project"])
+            self.assertEqual([keep(m) for m in drawn["memories"]], [keep(m) for m in plain["memories"]])
+            self.assertEqual(drawn["tasks"], plain["tasks"])
+            targeted = [m for m in drawn["memories"] if m["applies_to"]]
+            self.assertTrue(all(m["shape"].startswith("targeted ") for m in targeted))
+            self.assertEqual({m["shape"] for m in targeted},
+                             {"targeted command", "targeted path", "targeted placeholder", "targeted program"})
+            needed = {n["memory"] for t in drawn["tasks"] for n in t["needs"]}
+            self.assertTrue(all(m["id"] in needed for m in targeted), size)
+            changed = {m["id"] for m in plain["memories"]} - {m["id"] for m in drawn["memories"]
+                                                             if not m["applies_to"]}
+            self.assertEqual(changed, {m["id"] for m in targeted})
+            placeholder = [m for m in targeted if m["shape"] == "targeted placeholder"]
+            self.assertEqual(placeholder[0]["applies_to"], [{"command": "git -C <folder> push"}])
 
 
 class SessionShare(unittest.TestCase):

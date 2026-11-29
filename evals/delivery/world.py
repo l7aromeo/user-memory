@@ -392,6 +392,17 @@ PROVENANCE_KEYS = ["deploy key", "signing key", "release token", "registry token
 PROVENANCE_ROOTS = ("notes", "work")
 PROVENANCE_SEED = 306
 
+# Needed notes given targets (#326), converted from the world's own with a
+# seed of their own once the store is shuffled, so every other memory, its
+# place in the store and the store's words are as before: one note on each
+# command the work runs, given that command; one on each component's file,
+# given the file; one on `git push`, given only the `git -C <folder> push`
+# spelling a placeholder names; and one on `git commit`, given the program
+# alone, a target too broad for it. Each stays needed where it was.
+TARGETED_SEED = 326
+TARGETED_PLACEHOLDER = ("git", "push", "git -C <folder> push")
+TARGETED_PROGRAM = ("git", "commit", "git")
+
 # Share of a filler memory's words that are the world's common words.
 FILLER_COMMON_SHARE = 0.15
 
@@ -444,6 +455,7 @@ class World:
         self._provenance(seed)
         self._filler()
         rng.shuffle(self.memories)
+        self._targeted(seed)
 
     # --- memories -------------------------------------------------------
 
@@ -474,9 +486,38 @@ class World:
             "project": project,
             "points": points or [{"start": 0, "end": len(content), "about": about,
                                   "anchored": anchored}],
+            "applies_to": None,
         }
         self.memories.append(memory)
         return memory
+
+    def _targeted(self, seed):
+        """Gives notes some task needs targets ([`TARGETED_SEED`]): each
+        converted note's shape says which kind of target it has."""
+        rng = random.Random(seed + TARGETED_SEED)
+        needed = {n["memory"] for task in self.tasks for n in task["needs"]}
+        notes = sorted((m for m in self.memories
+                        if m["shape"] == "note" and m["project"] == PROJECT and m["id"] in needed),
+                       key=lambda m: m["id"])
+
+        def convert(about, shape, target):
+            found = [m for m in notes if m["points"][0]["about"] == about and m["applies_to"] is None]
+            if not found:
+                return
+            m = rng.choice(found)
+            m["shape"], m["applies_to"] = shape, [target]
+
+        special = {TARGETED_PLACEHOLDER[:2]: TARGETED_PLACEHOLDER, TARGETED_PROGRAM[:2]: TARGETED_PROGRAM}
+        for program, sub in self.commands:
+            if not sub or (program, sub) not in {c for work in WORK.values() for c in work}:
+                continue
+            if (program, sub) in special:
+                kind = "targeted placeholder" if (program, sub) == TARGETED_PLACEHOLDER[:2] else "targeted program"
+                convert(["command", program, sub], kind, {"command": special[(program, sub)][2]})
+            else:
+                convert(["command", program, sub], "targeted command", {"command": f"{program} {sub}"})
+        for component in self.components:
+            convert(["file", component], "targeted path", {"path": self.files[component]})
 
     def _need(self, subject, memory, point=0):
         self.needed.setdefault(subject, []).append((memory["id"], point))

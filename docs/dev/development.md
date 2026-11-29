@@ -763,10 +763,17 @@ notes and a rule that name a command's program alone in a code span
 (`` `git` ``, `` `cargo` ``); and whole tasks of five kinds of work, each
 action with the memories it needs then, beside tasks whose early steps or
 prompt share words with a memory that shares only its program with the
-command that follows (`carried`, `short`), which no task needs, and
-tasks that work in the folders a memory's evidence names, which need it
-only at the command its content names, run by half of them
-(`provenance`). A stated
+command that follows (`carried`, `short`), which no task needs, and tasks
+that work in the folders a memory's evidence names, which need it only at
+the command its content names, run by half of them (`provenance`); and
+needed notes given targets (`applies_to`), drawn from a seed of their own
+once the store is shuffled so every other memory is as before: one per
+command the work runs with that command, one per component's file with its
+path, one on `git push` with only the `git -C <folder> push` spelling, and
+one on `git commit` with `git` alone (`targeted command`, `targeted path`,
+`targeted placeholder`, `targeted program`). `match` takes each step's
+paths off the folder the tasks run in and places them in the scope's
+project, as the tool hooks do. A stated
 share of actions spell their command or path another way (an alias, a
 wrapper, a flag before the subcommand, a path from the root, a script run
 by `./` or through its interpreter), run their command in a line with

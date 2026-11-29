@@ -19,7 +19,6 @@ use crate::memory::{
     hold::{self, HOLD_CHARS, HOLD_READ},
     matcher::{Action, Kind, Matched, Terms, Window, terms_of, word_spans},
     push,
-    target::Base,
 };
 use rusqlite::{Connection, OpenFlags};
 use serde::Deserialize;
@@ -385,19 +384,10 @@ impl Session {
         );
     }
 
-    /// `terms` with each path a step touches in the session's project, when
-    /// its scope holds one alone, so a memory's path target is matched in
-    /// that project's tree (#326); else in a repository not known, where
-    /// only global memories' path targets are matched. Each path is read
-    /// from the session's folder: a project the session sees beside its
-    /// own, a folder in no repository, or a command that changes folder, is
-    /// not told apart yet.
+    /// `terms` with each path a step touches placed in the session's scope
+    /// ([`Terms::in_scope`]).
     fn placed(&self, mut terms: Terms) -> Terms {
-        if let [project] = self.projects.as_slice() {
-            for path in &mut terms.step_paths {
-                path.base = Base::Project(project.clone());
-            }
-        }
+        terms.in_scope(&self.projects);
         terms
     }
 
