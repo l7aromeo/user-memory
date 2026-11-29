@@ -310,12 +310,16 @@ impl Host {
     fn post_to(&self, route: &str, token: &str, length: usize, body: &str) -> (u16, String) {
         let mut socket = TcpStream::connect(&self.address).unwrap();
         socket.set_read_timeout(Some(STUCK)).unwrap();
-        write!(
-            socket,
+        // One write of the whole request, as #226 found: a server that
+        // answers from the headers may close between pieces, and a later
+        // piece then fails before the answer is read.
+        let request = format!(
             "POST /{route} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAuthorization: Bearer {token}\r\nConnection: close\r\nContent-Length: {length}\r\n\r\n{body}",
             self.address,
-        )
-        .unwrap();
+        );
+        // A server that closed already may refuse the rest: what counts is
+        // what the client reads next.
+        let _ = socket.write_all(request.as_bytes());
         let mut response = Vec::new();
         socket.read_to_end(&mut response).unwrap();
         let text = String::from_utf8_lossy(&response).into_owned();
@@ -1246,4 +1250,55 @@ fn a_server_s_client_sends_its_use_at_the_next_prompt() {
         })
         .unwrap();
     assert_eq!(refused, 1);
+}
+
+/// How many times each refusal is sent whole: #331 saw one reset in 200
+/// with curl on macOS under load.
+const REFUSED_RUNS: usize = 100;
+
+/// A body over every route's limit that reads it, sent whole.
+const REFUSED_BODY: usize = 2 * 1024 * 1024;
+
+// A client that sends a refused body whole, as the hooks' use client and
+// import do with reqwest, reads the refusal rather than a reset: the
+// server answers, then reads and drops the rest before it closes (#331).
+#[test]
+fn a_refused_body_sent_whole_gets_its_answer_not_a_reset() {
+    let host = Host::start(&[]);
+    let reader = host.reader();
+    let reader = reader.trim();
+    let cases = [
+        ("use", SHARED, 413),
+        ("tags", SHARED, 413),
+        ("use", reader, 403),
+        ("import", reader, 403),
+        ("export", "not-a-token-not-a-token-not-a-token", 401),
+    ];
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let client = reqwest::Client::new();
+    let mut failed = Vec::new();
+    runtime.block_on(async {
+        for (route, token, status) in cases {
+            for _ in 0..REFUSED_RUNS {
+                let sent = client
+                    .post(format!("http://{}/{route}", host.address))
+                    .bearer_auth(token)
+                    .header("Content-Type", "application/json")
+                    .body(vec![b' '; REFUSED_BODY])
+                    .send()
+                    .await;
+                match sent {
+                    Ok(response) if response.status().as_u16() == status => {}
+                    Ok(response) => failed.push(format!("{route}: {}", response.status())),
+                    Err(err) => failed.push(format!("{route}: {err:?}")),
+                }
+            }
+        }
+    });
+    assert!(
+        failed.is_empty(),
+        "{} of {}: {failed:#?}",
+        failed.len(),
+        cases.len() * REFUSED_RUNS
+    );
 }

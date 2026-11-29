@@ -25,6 +25,7 @@ use std::{
 
 pub(crate) mod delivery;
 mod gate;
+mod linger;
 pub(crate) mod marker;
 pub(crate) mod refused;
 pub(crate) mod scope;
@@ -584,7 +585,7 @@ pub async fn host(options: HostOptions) -> Result<()> {
         .fallback(|| async { StatusCode::NOT_FOUND });
     println!("Listening: http://{address}/mcp");
     eprintln!("Access-token file: {}", token_file.display());
-    axum::serve(listener, router)
+    axum::serve(linger::Listener(listener), router)
         .with_graceful_shutdown(async move {
             stopped().await;
             shutdown.cancel();
