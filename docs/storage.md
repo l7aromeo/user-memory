@@ -387,7 +387,12 @@ on Windows), each private to you:
   setup using another store, or a machine moving from its store to a
   server, keeps a snapshot of its own. A snapshot from before 0.9.0 names
   no store and is never read; that session's next prompt starts a new one
-  quietly, and the old file goes with the 30-day clean-up. A session whose
+  quietly, and the old file goes with the 30-day clean-up. For each memory
+  a snapshot keeps a digest of what an agent acts on in it (a hash, not
+  the text), its status and title, and, as `digest_form`, a hash of how the
+  store made those digests. When a store makes them over other fields, as
+  after an upgrade that counts a new one, the next prompt compares only
+  status and title rather than list every memory as changed. A session whose
   start could not read memory has a `.missed` file beside its snapshot
   until a prompt gives it the index. A `.scope` file beside each snapshot
   repeats the session's project keys, one per line, written with every

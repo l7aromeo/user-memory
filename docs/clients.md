@@ -369,8 +369,9 @@ existing category for a new memory (`workflow`, not a new `process`). With
   text as before. A rule first listed at a resumed or compacted start is in
   the next new session's message. New memories agents recorded, with no new
   rule, say nothing to you; `review` lists them.
-- It saves what the session sees of memory (each memory's id, last change,
-  status and title, for the global memories and its projects') in
+- It saves what the session sees of memory (each memory's id, a digest of
+  what an agent acts on in it, status and title, for the global memories
+  and its projects', and the form of those digests) in
   `${XDG_STATE_HOME:-~/.local/state}/user-memory/sessions/<client>-<session id>-<store key>.json`,
   one per store or server the session used, the key a hash of the store's
   path or the server's address (mode 0600, directory 0700; on Windows
@@ -419,7 +420,11 @@ wholesale: the notice lists only changes, which the agent reads before
 applying. It finishes within about a second and prints nothing on any
 failure, so a slow or unreachable store never delays a prompt. A session
 started before the hook was installed gets its first snapshot at its next
-prompt and no notice.
+prompt and no notice. After an upgrade that changes what a snapshot records
+of each memory, such as a new field that counts as a change, a session still
+open compares only titles and statuses at its next prompt, so it is not told
+that every memory changed. A change to a memory's text alone in that one
+interval is not told.
 
 A prompt with nothing changed reads nothing: on a store on this machine, the
 store's marker still holds the position of the session's snapshot

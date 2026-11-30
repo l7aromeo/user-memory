@@ -20,9 +20,10 @@ pub const STAMPS: &str = "user-memory stamps v1";
 /// `delta` when it lists only those changed since, with `-` and the id of
 /// each changed memory no longer in scope. Each memory's line holds the
 /// conversation origin of its latest change, so a session is not told of
-/// its own. The opening line ends with the earliest date a memory in scope
-/// holds until, empty when none has one; a client from before dates reads
-/// no further than `full` or `delta`.
+/// its own. The opening line then holds the earliest date a memory in scope
+/// holds until, empty when none has one, and ends with the form of the
+/// digests listed (`digest_form`). A client from before dates reads no further than
+/// `full` or `delta`, and one from before forms no further than the date.
 pub const STAMPS_SINCE: &str = "user-memory stamps v2";
 
 /// Opens a [`STAMPS_SINCE`] reply to a client that also asked for rule
@@ -218,6 +219,17 @@ fn digest(values: &str) -> String {
     text
 }
 
+/// What stamps' digests made over the SQL `digested` are, as
+/// [`super::changes::digested`] makes it: [`digest`] of the
+/// [`DIGEST_BYTES`] kept and of that SQL, which names the counted columns,
+/// their order and how each is quoted and joined. Derived, not numbered by
+/// hand, so a column added to the count changes it with nothing to
+/// remember. A session hook compares digests only within one form; across
+/// forms every memory would read as changed (#350).
+fn digest_form(digested: &str) -> String {
+    digest(&format!("{DIGEST_BYTES}\u{1f}{digested}"))
+}
+
 /// The stamps of the memories `filter` selects, as [`STAMPS_SINCE`] says:
 /// only those changed after `since` when it is this store's position and
 /// the store still counts every change since then, else all of them; with
@@ -270,9 +282,9 @@ pub(super) fn stamps_since(
     } else {
         String::new()
     };
+    let digested = super::changes::digested();
     let mut sql = format!(
-        "SELECT id,status,title,{},{}{ruled} FROM memories WHERE {condition}",
-        super::changes::digested(),
+        "SELECT id,status,title,{digested},{}{ruled} FROM memories WHERE {condition}",
         origin("memories.id"),
     );
     if let Some(after) = after {
@@ -284,9 +296,10 @@ pub(super) fn stamps_since(
     let now = Position::at(&store_id, last, seq);
     let head = if prints { STAMPS_RULES } else { STAMPS_SINCE };
     let mut lines = vec![format!(
-        "{head}\t{}\t{kind}\t{}",
+        "{head}\t{}\t{kind}\t{}\t{}",
         now.0,
-        until.unwrap_or_default()
+        until.unwrap_or_default(),
+        digest_form(&digested),
     )];
     let mut listed = BTreeSet::new();
     let mut statement = read.prepare(&sql)?;
@@ -364,6 +377,9 @@ pub struct StampsReply {
     /// the stored form; none when no memory in scope has a date, or from a
     /// server from before dates, whose sessions see no date pass.
     pub until: Option<String>,
+    /// The form of the digests listed (`digest_form`): a session compares
+    /// digests only of one form; none from a server from before forms.
+    pub digest_form: Option<String>,
 }
 
 /// What a [`STAMPS_RULES`] reply says of a standing rule.
@@ -406,15 +422,20 @@ pub fn parse_stamps_reply(text: &str) -> Option<StampsReply> {
         "full" => false,
         _ => return None,
     };
-    let until = fields
-        .next()
-        .filter(|until| !until.is_empty())
-        .map(str::to_owned);
+    let mut optional = || {
+        fields
+            .next()
+            .filter(|field| !field.is_empty())
+            .map(str::to_owned)
+    };
+    let until = optional();
+    let digest_form = optional();
     let mut reply = StampsReply {
         since: Some(since),
         delta,
         prints,
         until,
+        digest_form,
         ..StampsReply::default()
     };
     let fields_per_line = if prints { 10 } else { 5 };
@@ -855,6 +876,36 @@ mod tests {
             (one, digest(&conn))
         };
         assert_ne!(one, two);
+    }
+
+    // A reply names the form of its digests, which a column added to the
+    // count changes. A reply whose opening line ends at the date, as one
+    // from before forms does, names none and reads as before.
+    #[test]
+    fn a_reply_names_the_form_of_its_digests() {
+        let (_dir, conn) = store();
+        let filter = super::super::selection::Selection::default()
+            .filter()
+            .unwrap();
+        let text = stamps_since(&conn, &filter, &Position::default(), false).unwrap();
+        let digested = super::super::changes::digested();
+        let full = parse_stamps_reply(&text).unwrap();
+        assert_eq!(full.digest_form, Some(digest_form(&digested)));
+        assert_ne!(
+            digest_form(&digested),
+            digest_form(&format!("{digested}||char(31)||quote(added)")),
+            "a column added"
+        );
+        let (head, body) = text.split_once('\n').unwrap();
+        let (before_forms, _) = head.rsplit_once('\t').unwrap();
+        let older = parse_stamps_reply(&format!("{before_forms}\n{body}")).unwrap();
+        assert_eq!(
+            older,
+            StampsReply {
+                digest_form: None,
+                ..full
+            }
+        );
     }
 
     #[test]

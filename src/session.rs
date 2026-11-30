@@ -1418,15 +1418,28 @@ async fn snapshot(
         .zip(marked.as_ref())
         .is_some_and(|(since, marked)| since.same_change(marked));
     let reply = if unchanged {
-        // Nothing read: the earliest date is the one kept.
+        // Nothing read: the earliest date and the digests' form are the
+        // ones kept.
         memory::StampsReply {
             since,
             delta: true,
             until: before.and_then(|b| b.until.clone()),
+            digest_form: before.and_then(|b| b.digest_form.clone()),
             ..memory::StampsReply::default()
         }
     } else {
-        stamps(remote.as_ref(), &keys, origin, since, prints).await?
+        let reply = stamps(remote.as_ref(), &keys, origin, since, prints).await?;
+        // The changes alone, in another form than the digests kept, would
+        // leave digests of two forms in one snapshot, which a later read
+        // compares as one: read every memory instead. Only a server that
+        // changed its digests' form without giving its store a new id
+        // answers so, once.
+        let kept = before.and_then(|b| b.digest_form.as_deref());
+        if reply.delta && reply.digest_form.as_deref() != kept {
+            stamps(remote.as_ref(), &keys, origin, None, prints).await?
+        } else {
+            reply
+        }
     };
     let mut reply = reply;
     // Says, in debug builds, what the hook read, so tests can tell a read
@@ -1458,6 +1471,7 @@ async fn snapshot(
         projects: Some(projects),
         changes: reply.since.clone(),
         until: reply.until.clone(),
+        digest_form: reply.digest_form.clone(),
         unloaded: seen.unloaded,
     };
     Ok((snapshot, reply))
@@ -2379,6 +2393,7 @@ mod tests {
             stamps: memory::Stamps::new(),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         let deadline = tokio::time::Instant::now() + LIMIT;

@@ -124,6 +124,10 @@ pub(super) struct Snapshot {
     /// again, as no marker moves when a date ends one (#121).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+    /// The form of the stamps' digests, as the store's reply named it; none
+    /// from a server from before forms, or in a snapshot saved before them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub digest_form: Option<String>,
     /// How many projects the session's steps worked in that it did not
     /// join, past its cap of them (#326); none in a snapshot saved before.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -458,11 +462,12 @@ pub(super) fn notice(
             None => format!("Projects changed: {unloaded}"),
         });
     }
-    // A snapshot saved before digests holds each memory's last update in
-    // their place: compared with a digest, every memory would read as
-    // changed, so the first notice after an upgrade compares status and
-    // title alone.
-    let digests = old.changes.is_some() == new.changes.is_some();
+    // Digests of two forms differ for every memory, as when an upgrade adds
+    // a counted column (#350), and a snapshot saved before digests holds
+    // each memory's last update in their place: across either, the first
+    // notice after the upgrade compares status and title alone.
+    let digests =
+        old.changes.is_some() == new.changes.is_some() && old.digest_form == new.digest_form;
     let memories = memory_notice(&old.stamps, &new.stamps, left, own, digests);
     match (projects, memories) {
         (None, None) => None,
@@ -597,6 +602,38 @@ mod tests {
         );
     }
 
+    // Digests are compared only within one form. A snapshot and a reply
+    // without one, as between a client and a server from before forms,
+    // compare them as before; across forms only status and title count.
+    #[test]
+    fn digests_are_compared_only_within_one_form() {
+        let old = stamps(&[("11111111-aaaa", stamp("0011", "confirmed", "Use tabs"))]);
+        let new = stamps(&[("11111111-aaaa", stamp("2233", "confirmed", "Use tabs"))]);
+        let snapshot = |stamps: &Stamps, form: Option<&str>| Snapshot {
+            projects: Some(Vec::new()),
+            stamps: stamps.clone(),
+            changes: Some(Position::default()),
+            until: None,
+            digest_form: form.map(str::to_owned),
+            unloaded: 0,
+        };
+        for (was, now, told) in [
+            (None, None, true),
+            (Some("aa"), Some("aa"), true),
+            (None, Some("aa"), false),
+            (Some("aa"), Some("bb"), false),
+            (Some("aa"), None, false),
+        ] {
+            let notice = notice(
+                &snapshot(&old, was),
+                &snapshot(&new, now),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+            );
+            assert_eq!(notice.is_some(), told, "{was:?} then {now:?}");
+        }
+    }
+
     #[test]
     fn a_long_notice_counts_what_it_does_not_list() {
         let new: Stamps = (0..NOTICE_LINES + 3)
@@ -685,6 +722,7 @@ mod tests {
             stamps: stamps(&[("11111111-aaaa", stamp("t", "confirmed", "Prefer Rust"))]),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         let old = sessions.join("codex-gone.json");
@@ -748,6 +786,7 @@ mod tests {
             stamps: Stamps::new(),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         save(&path, &second, &Landing::default()).unwrap();
@@ -813,6 +852,7 @@ mod tests {
                 .collect(),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         let mut calls = Calls::default();
@@ -829,6 +869,7 @@ mod tests {
             stamps: stamps(&[("11111111-aaaa", stamp("t", "confirmed", "Prefer Rust"))]),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         save(&path, &told, &Landing::default()).unwrap();
@@ -841,6 +882,7 @@ mod tests {
             stamps: Stamps::new(),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         let err = save(&path, &unsaid, &landing).unwrap_err();
@@ -872,6 +914,7 @@ mod tests {
             stamps: kept.clone(),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         let mut gained = kept.clone();
@@ -887,6 +930,7 @@ mod tests {
             stamps: gained,
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         assert_eq!(
@@ -904,6 +948,7 @@ mod tests {
             stamps: kept.clone(),
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         assert!(
@@ -916,6 +961,7 @@ mod tests {
             stamps: kept,
             changes: None,
             until: None,
+            digest_form: None,
             unloaded: 0,
         };
         assert_eq!(
