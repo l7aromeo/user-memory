@@ -9,6 +9,7 @@
 use super::{
     live,
     recall::{self, How, State, Unsent},
+    std_deadline,
     tools::{SEARCH_CLAUDE, SEARCH_CODEX},
 };
 use crate::{
@@ -283,9 +284,4 @@ fn rows(unsent: &[Unsent], projects: &[String]) -> Vec<Use> {
             })
         })
         .collect()
-}
-
-/// `deadline` as the standard library's clock.
-fn std_deadline(deadline: tokio::time::Instant) -> Instant {
-    Instant::now() + deadline.saturating_duration_since(tokio::time::Instant::now())
 }

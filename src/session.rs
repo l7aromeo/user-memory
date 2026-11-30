@@ -210,6 +210,12 @@ pub(crate) fn hook_time(limit: Duration) -> Duration {
     scaled(limit, time_scale())
 }
 
+/// What is left of a hook's `deadline`, as the standard library's clock,
+/// for a step that runs on it rather than on a budget of its own.
+pub(super) fn std_deadline(deadline: tokio::time::Instant) -> std::time::Instant {
+    std::time::Instant::now() + deadline.saturating_duration_since(tokio::time::Instant::now())
+}
+
 /// The time the post-tool hook's push has from its start: [`hook_time`] of
 /// `limit`, and in a debug build scaled above 1 at least
 /// [`HOOK_ROOM_FLOOR`]. The push is the post-tool hook's one deadline, so
@@ -444,8 +450,7 @@ pub async fn start(
             Ok(Ok((_, index, _))) => memory::rules_in_full(memory::rules_part(index)),
             _ => Vec::new(),
         };
-        let until = std::time::Instant::now()
-            + deadline.saturating_duration_since(tokio::time::Instant::now());
+        let until = std_deadline(deadline);
         // The origin stays with the state, so a later startup's sweep sends
         // this session's use under it.
         // The notes agents kept running past hold no more (#118), from the
@@ -578,8 +583,7 @@ pub async fn start(
     {
         let whole = memory::most_used_in_full(memory::most_used_part(&text));
         if !whole.is_empty() {
-            let until = std::time::Instant::now()
-                + deadline.saturating_duration_since(tokio::time::Instant::now());
+            let until = std_deadline(deadline);
             let _ = recall::State::open(&recall::path(&snapshot), until)
                 .and_then(|mut state| state.show_whole(recall::MAIN, &whole));
         }
@@ -605,8 +609,7 @@ pub async fn start(
         let snapshot = session_file(client, payload)?;
         let origin = tag_origin?;
         let folder = looking.folder.clone();
-        let until = std::time::Instant::now()
-            + deadline.saturating_duration_since(tokio::time::Instant::now());
+        let until = std_deadline(deadline);
         let checked = tokio::task::spawn_blocking(move || {
             let remote = setup::configured_remote().ok().flatten();
             tags::check(
@@ -778,8 +781,7 @@ async fn new_rules(
         prints: true,
         ..memory::StampsReply::default()
     };
-    let until =
-        std::time::Instant::now() + deadline.saturating_duration_since(tokio::time::Instant::now());
+    let until = std_deadline(deadline);
     let found = tokio::task::spawn_blocking(move || {
         let view = seen::View {
             reply: &reply,
@@ -931,8 +933,7 @@ async fn deliver_at_start(looking: &Looking, deadline: tokio::time::Instant) {
         return;
     }
     let db = db_path();
-    let until =
-        std::time::Instant::now() + deadline.saturating_duration_since(tokio::time::Instant::now());
+    let until = std_deadline(deadline);
     let _ = tokio::task::spawn_blocking(move || {
         memory::delivery_files::at_session_start(&db, &projects, until)
     })
@@ -1000,8 +1001,7 @@ pub async fn prompt_submit(client: HookClient) -> String {
             }
             Ok(None) => {
                 let db = db_path();
-                let until = std::time::Instant::now()
-                    + deadline.saturating_duration_since(tokio::time::Instant::now());
+                let until = std_deadline(deadline);
                 let kept = tokio::task::spawn_blocking(move || {
                     memory::delivery_files::at_prompt(&db, &projects, until)
                 });
@@ -1012,8 +1012,7 @@ pub async fn prompt_submit(client: HookClient) -> String {
     }
     // Recall from the prompt's words (#117), after the notice, within what
     // is left of the limit, on the store read above.
-    let until =
-        std::time::Instant::now() + deadline.saturating_duration_since(tokio::time::Instant::now());
+    let until = std_deadline(deadline);
     let recalled = match (&asked, &remote) {
         (Some(payload), Ok(remote)) => recall_prompt(
             client,
@@ -1051,8 +1050,7 @@ pub async fn prompt_submit(client: HookClient) -> String {
         && let Ok(value) = serde_json::from_slice::<Value>(payload)
         && let Some(folder) = value["cwd"].as_str().map(PathBuf::from)
     {
-        let until = std::time::Instant::now()
-            + deadline.saturating_duration_since(tokio::time::Instant::now());
+        let until = std_deadline(deadline);
         let checked = tokio::task::spawn_blocking(move || {
             let remote = setup::configured_remote().ok().flatten();
             tags::check(
