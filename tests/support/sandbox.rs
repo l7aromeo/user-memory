@@ -89,3 +89,18 @@ pub fn folder(root: &Path, name: &str) -> PathBuf {
             .unwrap_or_else(|| panic!("no {name} in {folders}")),
     )
 }
+
+/// The recall state file of `client`'s `session` in the home at `root`.
+pub fn recall_state(root: &Path, client: &str, session: &str) -> PathBuf {
+    let dir = folder(root, "state").join("sessions");
+    let prefix = format!("{client}-{session}-");
+    std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            name.starts_with(&prefix) && name.ends_with(".recall")
+        })
+        .unwrap_or_else(|| panic!("no state of {session} in {}", dir.display()))
+}

@@ -222,16 +222,7 @@ impl Home {
 
     /// The recall state file of `session`.
     fn state(&self, session: &str) -> PathBuf {
-        let dir = sandbox::folder(self.dir.path(), "state").join("sessions");
-        std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| {
-                let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                name.starts_with(&format!("claude-{session}-")) && name.ends_with(".recall")
-            })
-            .unwrap_or_else(|| panic!("no state of {session} in {}", dir.display()))
+        sandbox::recall_state(self.dir.path(), "claude", session)
     }
 }
 
