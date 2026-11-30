@@ -179,17 +179,7 @@ impl Home {
 
     /// The main context's epoch in `session`'s state.
     fn epoch(&self, session: &str) -> i64 {
-        let dir = sandbox::folder(self.dir.path(), "state").join("sessions");
-        let file = std::fs::read_dir(&dir)
-            .unwrap()
-            .flatten()
-            .map(|entry| entry.path())
-            .find(|path| {
-                let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                name.starts_with(&format!("claude-{session}-")) && name.ends_with(".recall")
-            })
-            .unwrap();
-        Connection::open(file)
+        Connection::open(sandbox::recall_state(self.dir.path(), "claude", session))
             .unwrap()
             .query_row("SELECT epoch FROM contexts WHERE agent = 'main'", [], |r| {
                 r.get(0)
