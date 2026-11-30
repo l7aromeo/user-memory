@@ -455,9 +455,10 @@ From user-memory, matching this step (if one applies, read it for the rest first
   are gone, except what the working set prints again
   ([after compaction](#after-compaction)); a `/clear` also forgets the
   steps; a resumed session keeps both.
-- **Time:** a tool hook has 100 ms. A memory whose text it could not read
-  in that time is named by its id alone, with no mark, since whose word
-  it is comes from the store:
+- **Time:** a tool hook has 100 ms. The push after a prompt and the one
+  at a subagent's start have what is left of their hook's limit, 1 s and
+  5 s. A memory whose text a hook could not read in its time is named by
+  its id alone, with no mark, since whose word it is comes from the store:
   `- e0000005 matches this step; if it applies, read it first`. Such a line
   holds no passage, so it comes once for the memory: another passage of
   it gives no such line again in the same 100 steps. It stops nothing
