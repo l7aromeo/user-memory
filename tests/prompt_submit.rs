@@ -743,6 +743,121 @@ fn a_snapshot_from_before_digests_lists_no_memory_as_changed() {
     );
 }
 
+/// Makes the session's snapshot one an older version saved: each digest
+/// made over other columns, and `form` as their form, none for a version
+/// from before forms.
+fn in_another_form(home: &Home, session: &str, form: Option<&str>) {
+    let path = home.snapshot(session);
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let fields = snapshot.as_object_mut().unwrap();
+    match form {
+        Some(form) => fields.insert("digest_form".into(), json!(form)),
+        None => fields.remove("digest_form"),
+    };
+    for stamp in fields["stamps"].as_object_mut().unwrap().values_mut() {
+        stamp["digest"] = json!("0123456789abcdef");
+    }
+    std::fs::write(&path, snapshot.to_string()).unwrap();
+}
+
+/// Gives the store a new id and marker, as the first write after a
+/// migration or a restore does, with a confirmation of the memory `id`,
+/// which changes nothing a session is told of: the next prompt reads every
+/// memory.
+fn renew(home: &Home, id: &str) {
+    std::fs::remove_file(home.path().join("memory.sqlite3.changed")).unwrap();
+    home.cli(&["update", id, "--origin", "chat/renew"]);
+}
+
+/// What the prompt hook's output `out` says it read.
+fn read_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr)
+        .lines()
+        .find_map(|l| l.strip_prefix("user-memory: read ").map(str::to_owned))
+        .unwrap_or_default()
+}
+
+// An upgrade that adds a column to what a digest covers gives every memory
+// another digest. A session open across it compares status and title at
+// its first prompt after, so no memory is listed as changed (#350). Its
+// digests are of one form from then on, kept by a prompt that reads
+// nothing, and a change to a memory's content is told again.
+#[test]
+fn a_snapshot_whose_digests_cover_other_columns_lists_no_memory_as_changed() {
+    let home = Home::new();
+    let ids: Vec<String> = ["Prefer Rust for tools", "Ask before pushing", "Use tabs"]
+        .into_iter()
+        .map(|title| home.record(title))
+        .collect();
+    home.hook("SessionStart", "s", &[]);
+    in_another_form(&home, "s", None);
+    renew(&home, &ids[1]);
+    let out = home.hook("UserPromptSubmit", "s", &[]);
+    assert_eq!(
+        (read_of(&out).as_str(), notice_of(&out).as_str()),
+        ("3 stamps (every)", "")
+    );
+    let out = home.hook("UserPromptSubmit", "s", &[]);
+    assert_eq!(
+        (read_of(&out).as_str(), notice_of(&out).as_str()),
+        ("0 stamps (none: the marker is unchanged)", "")
+    );
+    home.cli(&["update", &ids[0], "--content", "Prefer Rust for every tool"]);
+    assert_eq!(
+        home.notice("s").lines().skip(1).collect::<Vec<_>>(),
+        [format!("~ {} Prefer Rust for tools", id8(&ids[0]))]
+    );
+}
+
+// A store given a new id, as after a restore, is read whole, and its
+// digests are of the form the snapshot keeps: a change to a memory's
+// content alone is still told.
+#[test]
+fn a_content_change_in_a_store_with_a_new_id_is_told() {
+    let home = Home::new();
+    let ids: Vec<String> = ["Prefer Rust for tools", "Ask before pushing", "Use tabs"]
+        .into_iter()
+        .map(|title| home.record(title))
+        .collect();
+    home.hook("SessionStart", "s", &[]);
+    std::fs::remove_file(home.path().join("memory.sqlite3.changed")).unwrap();
+    home.cli(&["update", &ids[0], "--content", "Prefer Rust for every tool"]);
+    let out = home.hook("UserPromptSubmit", "s", &[]);
+    assert_eq!(read_of(&out), "3 stamps (every)");
+    assert_eq!(
+        notice_of(&out).lines().skip(1).collect::<Vec<_>>(),
+        [format!("~ {} Prefer Rust for tools", id8(&ids[0]))]
+    );
+}
+
+// A server that changes its digests' form without giving its store a new
+// id answers with the changes alone. The hook reads every memory instead,
+// so the snapshot holds digests of one form, and a later read of every
+// memory lists none that did not change.
+#[test]
+fn a_reply_of_the_changes_in_another_digest_form_is_read_whole() {
+    let home = Home::new();
+    let ids: Vec<String> = ["Prefer Rust for tools", "Ask before pushing", "Use tabs"]
+        .into_iter()
+        .map(|title| home.record(title))
+        .collect();
+    home.hook("SessionStart", "s", &[]);
+    in_another_form(&home, "s", Some("0123456789abcdef"));
+    let added = home.record("Write release notes");
+    let out = home.hook("UserPromptSubmit", "s", &[]);
+    assert_eq!(read_of(&out), "4 stamps (every)");
+    assert_eq!(
+        notice_of(&out).lines().skip(1).collect::<Vec<_>>(),
+        [format!("+ {} Write release notes", id8(&added))]
+    );
+    renew(&home, &ids[1]);
+    let out = home.hook("UserPromptSubmit", "s", &[]);
+    assert_eq!(
+        (read_of(&out).as_str(), notice_of(&out).as_str()),
+        ("4 stamps (every)", "")
+    );
+}
+
 // Before each prompt the hook reads only the memories changed since the
 // session last looked, however many the store holds, and nothing when the
 // store's marker says nothing changed, as after a write that changes no
