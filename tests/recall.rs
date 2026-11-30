@@ -14,6 +14,7 @@ use sandbox::Sandboxed;
 mod time;
 use time::HOOK_ROOM;
 
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -21,6 +22,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    time::Duration,
 };
 use tempfile::{TempDir, tempdir};
 
@@ -1572,6 +1574,80 @@ fn a_rule_a_subagents_start_prints_in_full_is_not_pushed_to_it_again() {
         home.call("s1", Some("a1"), "Bash", publish, json!({})),
         "",
         "nor at the subagent's step"
+    );
+}
+
+/// How long [`start_while_state_held`] holds a session's recall state: past
+/// what a subagent's start spends on its worked-in checkouts, 250 ms, and
+/// then two tool hooks' 100 ms, all scaled ten times, with room on a slow
+/// machine, and well within the hook's own 5 s, scaled.
+const STATE_HELD: Duration = Duration::from_secs(8);
+
+/// Starts a Claude Code subagent `a1` of session `s1`, for the task of
+/// prompt `p1` and type `Explore`, while another hook of the session writes
+/// its recall state for [`STATE_HELD`], as on a slow disk: longer than a
+/// tool hook would wait for it. What the start printed.
+fn start_while_state_held(home: &Home) -> (String, String) {
+    let held = Connection::open(sandbox::recall_state(home.path(), "claude", "s1")).unwrap();
+    held.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(STATE_HELD);
+        held.execute_batch("COMMIT").unwrap();
+    });
+    let started = home.run_hook(
+        "subagent-start",
+        "claude",
+        &json!({"session_id": "s1", "cwd": home.path(), "hook_event_name": "SubagentStart",
+                "prompt_id": "p1", "agent_id": "a1", "agent_type": "Explore"}),
+    );
+    writer.join().unwrap();
+    started
+}
+
+/// Keeps `task` for prompt `p1`'s `Explore` subagent of session `s1`, as
+/// its parent's `Agent` call does.
+fn spawn_explore(home: &Home, task: &str) {
+    home.run_hook(
+        "pre-tool-use",
+        "claude",
+        &json!({"session_id": "s1", "cwd": home.path(), "hook_event_name": "PreToolUse", "prompt_id": "p1",
+                "tool_name": "Agent", "tool_use_id": "t-1",
+                "tool_input": {"prompt": task, "description": "Task", "subagent_type": "Explore"}}),
+    );
+}
+
+#[test]
+fn a_subagent_start_waiting_on_its_session_state_still_pushes_its_task() {
+    let home = Home::new();
+    let docs = home.record(
+        "Docs notes",
+        "Keep `docs/notes.md` in step with the parser.",
+        &[],
+    );
+    home.start("s1", "startup");
+    spawn_explore(&home, "Update `docs/notes.md` for the parser.");
+    let (event, started) = start_while_state_held(&home);
+    assert_eq!(event, "SubagentStart");
+    assert!(started.contains(short(&docs)), "{started}");
+}
+
+#[test]
+fn a_subagent_start_waiting_on_its_session_state_still_counts_its_rules_as_shown() {
+    let (home, rule) = publish_rule();
+    home.start("s1", "startup");
+    spawn_explore(&home, "Check the release notes.");
+    let (_, started) = start_while_state_held(&home);
+    assert_eq!(started.matches(short(&rule)).count(), 1, "{started}");
+    assert_eq!(
+        home.call(
+            "s1",
+            Some("a1"),
+            "Bash",
+            json!({"command": "cargo publish"}),
+            json!({})
+        ),
+        "",
+        "printed in full, so shown"
     );
 }
 

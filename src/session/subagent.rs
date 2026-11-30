@@ -10,7 +10,8 @@
 use super::{
     HookClient, LIMIT, Looking, hook_limit, hook_time, index, origin, payload,
     recall::{self, State},
-    tools::{Session, spawn_key, tool_deadline},
+    std_deadline,
+    tools::{Session, spawn_key},
 };
 use crate::memory;
 use crate::memory::matcher::Kind;
@@ -47,14 +48,18 @@ pub async fn subagent_start(client: HookClient, context_limit: Option<usize>) ->
     .ok()
     .flatten()
     .unwrap_or_default();
+    // The steps after the rules run within what is left of the hook's limit,
+    // as the prompt's push does: a tool hook's budget, started here, would
+    // drop the task's push on a slow machine with most of the limit unused.
+    let until = std_deadline(deadline);
     if let Some(payload) = payload.as_deref() {
-        show_whole(client, payload, &whole, std::time::Instant::now());
+        show_whole(client, payload, &whole, until);
     }
     // The task, after the rules: what its words match, pushed to the
     // subagent as after its own action.
     let recalled = payload
         .as_deref()
-        .and_then(|payload| seed(client, payload, std::time::Instant::now()));
+        .and_then(|payload| seed(client, payload, until));
     let rules = match recalled {
         Some(recalled) if rules.is_empty() => recalled,
         Some(recalled) => format!("{rules}\n\n{recalled}"),
@@ -169,8 +174,8 @@ fn owned(ids: Vec<&str>) -> Vec<String> {
 /// its own context, so neither the push of its task nor a later step
 /// repeats one: session start does the same for the session's context.
 /// Nothing for a payload without the subagent's id or a session without
-/// recall state.
-fn show_whole(client: HookClient, payload: &[u8], whole: &[String], started: std::time::Instant) {
+/// recall state, or one not written by `deadline`.
+fn show_whole(client: HookClient, payload: &[u8], whole: &[String], deadline: std::time::Instant) {
     if whole.is_empty() {
         return;
     }
@@ -184,7 +189,7 @@ fn show_whole(client: HookClient, payload: &[u8], whole: &[String], started: std
         return;
     };
     let whole: Vec<&str> = whole.iter().map(String::as_str).collect();
-    let _ = State::open(&recall::path(&snapshot), tool_deadline(started))
+    let _ = State::open(&recall::path(&snapshot), deadline)
         .and_then(|mut state| state.show_whole(&agent, &whole));
 }
 
@@ -192,11 +197,12 @@ fn show_whole(client: HookClient, payload: &[u8], whole: &[String], started: std
 pub(super) const CLAUDE_DEFAULT_AGENT: &str = "general-purpose";
 
 /// Starts the subagent's window with the task its parent's call gave it
-/// (#117) and returns the push of what the task matches; none when no task
-/// was kept for it or nothing passes. Claude Code's subagent claims the
-/// task of its turn and type; Codex's, the session's oldest unclaimed one.
-fn seed(client: HookClient, payload: &[u8], started: std::time::Instant) -> Option<String> {
-    let session = Session::of(client, payload, tool_deadline(started))?;
+/// (#117) and returns the push of what the task matches, read by
+/// `deadline`; none when no task was kept for it, nothing passes or the
+/// time runs out. Claude Code's subagent claims the task of its turn and
+/// type; Codex's, the session's oldest unclaimed one.
+fn seed(client: HookClient, payload: &[u8], deadline: std::time::Instant) -> Option<String> {
+    let session = Session::of(client, payload, deadline)?;
     let value: Value = serde_json::from_slice(payload).ok()?;
     let key = match client {
         HookClient::Claude => spawn_key(
