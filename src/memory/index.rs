@@ -14,7 +14,7 @@ use anyhow::{Result, bail};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
     path::Path,
 };
@@ -432,6 +432,9 @@ pub(super) fn drain(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// The keyword index's token columns, in the order [`columns`] gives them.
+const COLUMNS: [&str; 5] = ["category", "title", "type", "body", "anchors"];
+
 /// The token columns of `row` as the index stores them: category, title,
 /// type, body and anchors.
 fn columns(row: &Row) -> [String; 5] {
@@ -701,7 +704,10 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
     if stored(conn)? && !secured(conn)? {
         found.push("search index: it keeps deleted words until its segments merge".to_owned());
     }
-    let mut expected: HashMap<(i64, String), &'static str> = HashMap::new();
+    // The index keeps one instance of each token per row and column
+    // (`detail=column`), and a row can hold a token in two columns: a word
+    // as a stem and as an anchor.
+    let mut expected: HashSet<(i64, String, &'static str)> = HashSet::new();
     let mut places: HashMap<i64, Option<(i64, i64)>> = HashMap::new();
     let mut stems = Stems::new();
     let mut memories = conn
@@ -746,11 +752,12 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
             },
         ) {
             let number = first + row.slot;
-            for (stem, field) in &row.stems {
-                expected.insert((number, token(stem)), field.column());
-            }
-            for anchor in &row.anchors {
-                expected.insert((number, token(anchor)), "anchors");
+            for (column, tokens) in COLUMNS.into_iter().zip(columns(&row)) {
+                expected.extend(
+                    tokens
+                        .split_whitespace()
+                        .map(|token| (number, token.to_owned(), column)),
+                );
             }
             places.insert(
                 number,
@@ -766,14 +773,15 @@ pub(super) fn problems(conn: &Connection) -> Result<Vec<String>> {
     let mut stored_entries = stored_entries.query([])?;
     while let Some(r) = stored_entries.next()? {
         let (number, term, column): (i64, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
-        if expected.remove(&(number, term)) != Some(column.as_str()) {
+        let column = COLUMNS.into_iter().find(|name| *name == column);
+        if !column.is_some_and(|column| expected.remove(&(number, term, column))) {
             differing.insert(number.div_euclid(SLOTS));
         }
     }
     differing.extend(
         expected
-            .into_keys()
-            .map(|(number, _)| number.div_euclid(SLOTS)),
+            .into_iter()
+            .map(|(number, _, _)| number.div_euclid(SLOTS)),
     );
     conn.execute_batch("DROP TABLE temp.search_entries;")?;
     let mut stored_places = conn.prepare("SELECT rowid,start,length FROM search_words")?;
@@ -944,6 +952,16 @@ pub(in crate::memory) fn reindex_with(db: &Path, config: Option<&embed::Config>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The check names each token's column as `columns` stores it and as
+    // the index's layout declares it.
+    #[test]
+    fn the_column_names_follow_the_stored_columns() {
+        for field in Field::ALL {
+            assert_eq!(COLUMNS[field as usize], field.column());
+        }
+        assert!(WORDS.contains(&format!("fts5({},start", COLUMNS.join(","))));
+    }
 
     // Slot 0 holds each word of the category, title, type, reason and
     // evidence at the strongest field holding it, and the title's anchors;
