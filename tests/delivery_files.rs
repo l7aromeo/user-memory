@@ -1384,6 +1384,30 @@ fn a_removal_whose_void_mark_cannot_be_written_refuses_and_changes_nothing() {
     assert!(home.files(".partial").is_empty());
 }
 
+// A delivery folder that holds files but whose lock can't be opened still
+// refuses a removal: only a folder that isn't there and can't be made has
+// nothing to guard.
+#[test]
+fn a_removal_whose_lock_cannot_be_opened_refuses_and_changes_nothing() {
+    let (home, id) = started();
+    let base = home.base();
+    let written = modified(&base);
+    let lock = home.files(".lock");
+    assert_eq!(lock.len(), 1, "{lock:?}");
+    fs::remove_file(&lock[0]).unwrap();
+    fs::create_dir(&lock[0]).unwrap();
+    let out = home.command(&["forget", &id], &[]).output().unwrap();
+    assert!(!out.status.success(), "{out:?}");
+    let still = home.cli(&["read", &id]);
+    assert_eq!(
+        still["memories"].as_array().map(Vec::len),
+        Some(1),
+        "{still}"
+    );
+    assert_eq!(modified(&base), written, "the base is kept");
+    assert!(holds(&base, &hex("quokka-deploy")));
+}
+
 #[test]
 fn a_mark_that_cannot_be_rewritten_after_the_commit_still_names_the_files_left() {
     let (home, id) = started();

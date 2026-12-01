@@ -436,7 +436,9 @@ on Windows), each private to you:
   memory's text, `<store key>.void`, naming files to take as absent, and
   empty when none is. A forget, an update or an import that removes or
   replaces a memory's text builds the files that held it again, under the
-  lock, before it replies.
+  lock, before it replies. A process whose state folder can't be made,
+  such as the installer's Docker server, whose home is on its read-only
+  root, keeps no delivery files, so its removals have none to build.
   `migrate` and `project move` delete the store's files, and the next
   prompt builds them again. A file not written for a day goes at that
   store's next session start.
