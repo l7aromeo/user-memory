@@ -2830,6 +2830,106 @@ fn said(version: &str, min_client: Option<&str>) -> Shared {
     }))
 }
 
+/// Opens the list of standing rules session start shows as new.
+const NEW_RULES: &str = "New rules since your last session:";
+
+/// What session start prints for the startup of `session` on a client of
+/// `host` in `home`, with `env` added: a debug build's
+/// `USER_MEMORY_PRINT_FORMAT` makes a client of another print format.
+fn started(host: &Host, home: &Path, session: &str, env: &[(&str, &str)]) -> String {
+    let payload = json!({"session_id": session, "cwd": home, "hook_event_name": "SessionStart",
+                         "source": "startup"});
+    let mut child = Command::new(env!("CARGO_BIN_EXE_user-memory"))
+        .args(["session-start", "--client", "claude"])
+        .envs(env.iter().copied())
+        .sandboxed(home)
+        .env("USER_MEMORY_URL", format!("http://{}/mcp", host.address))
+        .env("USER_MEMORY_TOKEN_FILE", host.root.path().join("token"))
+        .env_remove("USER_MEMORY_DB")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(payload.to_string().as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+/// Records the global standing rule `title` through a client of `host` in
+/// `home`; its id.
+fn served_rule(host: &Host, home: &Path, title: &str) -> String {
+    let out = client(
+        host,
+        home,
+        &[
+            "record",
+            "--type",
+            "preference",
+            "--category",
+            "workflow",
+            "--title",
+            title,
+            "--content",
+            title,
+            "--scope",
+            "global",
+        ],
+        b"",
+    );
+    succeeded(&out)["id"].as_str().unwrap().to_owned()
+}
+
+/// A debug build's print format other than this release's.
+const OTHER_PRINT_FORMAT: (&str, &str) = ("USER_MEMORY_PRINT_FORMAT", "3");
+
+// A rule's print is made by the server (#351). A server that comes back
+// making prints another way lists no rule as new at the next start, and
+// the start after it still lists a rule added since.
+#[test]
+fn a_server_on_another_print_format_lists_no_rule_as_new() {
+    let mut host = Host::stoppable(root());
+    let home = tempdir().unwrap();
+    for title in ["Prefer tabs here", "Prefer short names"] {
+        served_rule(&host, home.path(), title);
+    }
+    started(&host, home.path(), "first", &[]);
+    assert!(!started(&host, home.path(), "again", &[]).contains(NEW_RULES));
+    host.restart_with(&[OTHER_PRINT_FORMAT]);
+    let after = started(&host, home.path(), "upgraded", &[]);
+    assert!(!after.contains(NEW_RULES), "no rule changed: {after}");
+    let added = served_rule(&host, home.path(), "Prefer one return");
+    let later = started(&host, home.path(), "later", &[]);
+    assert!(
+        later.contains(NEW_RULES) && later.contains(&added[..8]),
+        "{later}"
+    );
+}
+
+// A client that moves to another print format before its server keeps the
+// prints it holds under the server's format, so the server following it
+// lists no rule as new either.
+#[test]
+fn a_client_on_another_print_format_lists_no_rule_as_new_when_the_server_follows() {
+    let mut host = Host::stoppable(root());
+    let home = tempdir().unwrap();
+    for title in ["Prefer tabs here", "Prefer short names"] {
+        served_rule(&host, home.path(), title);
+    }
+    started(&host, home.path(), "first", &[]);
+    let moved = started(&host, home.path(), "client", &[OTHER_PRINT_FORMAT]);
+    assert!(!moved.contains(NEW_RULES), "{moved}");
+    host.restart_with(&[OTHER_PRINT_FORMAT]);
+    let after = started(&host, home.path(), "server", &[OTHER_PRINT_FORMAT]);
+    assert!(!after.contains(NEW_RULES), "no rule changed: {after}");
+}
+
 /// Each row of the version table: session start says a line only when this
 /// machine is below its server's minimum, or its server below this
 /// machine's floor; a server without a minimum asks for nothing.

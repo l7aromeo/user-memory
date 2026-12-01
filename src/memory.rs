@@ -76,7 +76,7 @@ pub use schema::{
 pub use selection::{Subset, local_path};
 #[cfg(test)]
 pub use stamps::Rule;
-pub use stamps::{PRINT_FORMAT, Position, Stamp, Stamps, StampsReply, parse_stamps_reply};
+pub use stamps::{Position, Stamp, Stamps, StampsReply, UNNAMED_PRINT_FORMAT, parse_stamps_reply};
 pub use titles::{Titles, parse_titles};
 pub use transfer::{
     ExportFile, ExportMemories, ImportMemories, ImportRequest, MAX_BYTES, OnConflict,

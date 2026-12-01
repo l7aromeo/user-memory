@@ -779,6 +779,7 @@ async fn new_rules(
         rules: reply.rules.clone(),
         agents: reply.agents.clone(),
         prints: true,
+        print_format: reply.print_format,
         ..memory::StampsReply::default()
     };
     let until = std_deadline(deadline);

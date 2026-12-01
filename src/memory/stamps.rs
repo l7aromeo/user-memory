@@ -9,7 +9,10 @@ use super::{
 use anyhow::Result;
 use rusqlite::{Connection, params_from_iter, types::Value as Sql};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+};
 
 /// Opens every stamps reply, so a client never takes another reply, such as
 /// an older server's index, for one.
@@ -32,7 +35,9 @@ pub const STAMPS_SINCE: &str = "user-memory stamps v2";
 /// the version of a rule in force ([`WRITER`]; the conversation only when
 /// it is not the memory's origin), and a rule's or an agent's memory's
 /// project (empty for a global one), so the hook knows which projects it
-/// has seen; other memories leave these empty.
+/// has seen; other memories leave these empty. Its opening line ends with
+/// the server's [`PRINT_FORMAT`] after the digests' form, so a client
+/// compares prints only with prints made the same way.
 pub const STAMPS_RULES: &str = "user-memory stamps v3";
 
 /// The kind of a standing rule in a [`STAMPS_RULES`] reply: an explicit,
@@ -71,10 +76,30 @@ const PRINTED: [&str; 8] = [
 /// changed; a test pins one print, so the way never changes unnoticed.
 pub const PRINT_FORMAT: u32 = 2;
 
-/// A standing rule's fingerprint: [`digest`] of the [`PRINT_FORMAT`] and
-/// the [`PRINTED`] columns, quoted and joined as [`printed`] reads them.
-fn print(printed: &str) -> String {
-    digest(&format!("print {PRINT_FORMAT}\u{1f}{printed}"))
+/// The print format of a [`STAMPS_RULES`] reply that names none: every
+/// server that sends prints without naming their format (0.10.0 to 0.10.2)
+/// printed in format 2.
+pub const UNNAMED_PRINT_FORMAT: u32 = 2;
+
+/// The way this build prints rules: [`PRINT_FORMAT`], which debug builds
+/// take from `USER_MEMORY_PRINT_FORMAT` so tests can run a server or a
+/// client that prints rules another way.
+pub fn print_format() -> u32 {
+    #[cfg(debug_assertions)]
+    if let Some(format) = std::env::var("USER_MEMORY_PRINT_FORMAT")
+        .ok()
+        .and_then(|format| format.parse().ok())
+    {
+        return format;
+    }
+    PRINT_FORMAT
+}
+
+/// A standing rule's fingerprint in the way `format` names: [`digest`] of
+/// it and the [`PRINTED`] columns, quoted and joined as [`printed`] reads
+/// them.
+fn print(format: u32, printed: &str) -> String {
+    digest(&format!("print {format}\u{1f}{printed}"))
 }
 
 /// An SQL expression over a row of `memories` that changes exactly when a
@@ -295,12 +320,17 @@ pub(super) fn stamps_since(
     let kind = if delta { "delta" } else { "full" };
     let now = Position::at(&store_id, last, seq);
     let head = if prints { STAMPS_RULES } else { STAMPS_SINCE };
-    let mut lines = vec![format!(
+    let format = print_format();
+    let mut opening = format!(
         "{head}\t{}\t{kind}\t{}\t{}",
         now.0,
         until.unwrap_or_default(),
         digest_form(&digested),
-    )];
+    );
+    if prints {
+        let _ = write!(opening, "\t{format}");
+    }
+    let mut lines = vec![opening];
     let mut listed = BTreeSet::new();
     let mut statement = read.prepare(&sql)?;
     let mut rows = statement.query(params_from_iter(values))?;
@@ -325,7 +355,10 @@ pub(super) fn stamps_since(
             let written = if written == origin { "" } else { written };
             format!(
                 "{id}\t{digest}\t{status}\t{origin}\t{kind}\t{}\t{client}\t{written}\t{}\t{title}",
-                printed.as_deref().map(print).unwrap_or_default(),
+                printed
+                    .as_deref()
+                    .map(|printed| print(format, printed))
+                    .unwrap_or_default(),
                 project.unwrap_or_default(),
             )
         } else {
@@ -380,6 +413,11 @@ pub struct StampsReply {
     /// The form of the digests listed (`digest_form`): a session compares
     /// digests only of one form; none from a server from before forms.
     pub digest_form: Option<String>,
+    /// The way the server printed the rules listed, as a [`STAMPS_RULES`]
+    /// reply names it; none when it names none, as a server from 0.10.0 to
+    /// 0.10.2, which printed in [`UNNAMED_PRINT_FORMAT`], or for a reply
+    /// without prints.
+    pub print_format: Option<u32>,
 }
 
 /// What a [`STAMPS_RULES`] reply says of a standing rule.
@@ -430,12 +468,19 @@ pub fn parse_stamps_reply(text: &str) -> Option<StampsReply> {
     };
     let until = optional();
     let digest_form = optional();
+    // A format that is not a number is no format this client can compare.
+    let print_format = optional()
+        .filter(|_| prints)
+        .map(|format| format.parse())
+        .transpose()
+        .ok()?;
     let mut reply = StampsReply {
         since: Some(since),
         delta,
         prints,
         until,
         digest_form,
+        print_format,
         ..StampsReply::default()
     };
     let fields_per_line = if prints { 10 } else { 5 };
@@ -727,6 +772,14 @@ mod tests {
         // does (the three condition columns empty), all joined by U+001F;
         // its first 8 bytes in hex.
         assert_eq!(ruled(&conn).rules[A].print, "dc0e98c26b88deb3");
+        // A reply that names no format is from a server that printed this
+        // rule so: the unnamed format makes the same print.
+        let printed: String = conn
+            .query_row(&format!("SELECT {} FROM memories", printed()), [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(print(UNNAMED_PRINT_FORMAT, &printed), "dc0e98c26b88deb3");
     }
 
     /// The rule condition read in SQL holds exactly for the memories
@@ -876,6 +929,34 @@ mod tests {
             (one, digest(&conn))
         };
         assert_ne!(one, two);
+    }
+
+    // A reply with prints names the way the server printed them; one from
+    // before formats were named names none, and one whose format is not a
+    // number is refused. A reply without prints names none (#351).
+    #[test]
+    fn a_reply_of_rules_names_its_print_format() {
+        let (_dir, conn) = store();
+        let filter = super::super::selection::Selection::default()
+            .filter()
+            .unwrap();
+        let text = stamps_since(&conn, &filter, &Position::default(), true).unwrap();
+        let named = parse_stamps_reply(&text).unwrap();
+        assert_eq!(named.print_format, Some(PRINT_FORMAT));
+        let (head, body) = text.split_once('\n').unwrap();
+        let (unnamed, format) = head.rsplit_once('\t').unwrap();
+        assert_eq!(format, PRINT_FORMAT.to_string());
+        let older = parse_stamps_reply(&format!("{unnamed}\n{body}")).unwrap();
+        assert_eq!(
+            older,
+            StampsReply {
+                print_format: None,
+                ..named
+            }
+        );
+        assert_eq!(parse_stamps_reply(&format!("{unnamed}\tnew\n{body}")), None);
+        let plain = stamps_since(&conn, &filter, &Position::default(), false).unwrap();
+        assert_eq!(parse_stamps_reply(&plain).unwrap().print_format, None);
     }
 
     // A reply names the form of its digests, which a column added to the

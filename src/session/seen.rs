@@ -138,14 +138,20 @@ pub(super) struct Told {
 /// Compares what the file held, `before`, with `view`, at a start that can
 /// tell the user when `startup`: what to list and tell, and what the file
 /// then holds. With no file, or one in another layout or print, nothing is
-/// listed and the file starts afresh.
+/// listed and the file starts afresh. The print is the reply's: the store
+/// that sent it made its prints, and on a server that store's way may
+/// differ from this client's (#351).
 pub(super) fn compare(before: Option<&Seen>, view: &View, startup: bool) -> (Found, Seen) {
+    let print = view
+        .reply
+        .print_format
+        .unwrap_or(crate::memory::UNNAMED_PRINT_FORMAT);
     let mut after = Seen {
         format: FORMAT,
-        print: crate::memory::PRINT_FORMAT,
+        print,
         ..Seen::default()
     };
-    let before = before.filter(|b| b.format == FORMAT && b.print == crate::memory::PRINT_FORMAT);
+    let before = before.filter(|b| b.format == FORMAT && b.print == print);
     let Some(before) = before else {
         for key in view.covered() {
             after.groups.insert(key.to_owned(), view.group(key));
@@ -330,7 +336,7 @@ fn save(path: &Path, seen: &Seen) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::Rule;
+    use crate::memory::{Rule, UNNAMED_PRINT_FORMAT};
 
     const P: &str = "github.com/x/p";
     const Q: &str = "github.com/x/q";
@@ -481,8 +487,8 @@ mod tests {
     fn a_file_of_another_layout_or_print_starts_afresh() {
         let view_reply = reply(&[("a", "1", "")], &[]);
         for (format, print) in [
-            (FORMAT + 1, crate::memory::PRINT_FORMAT),
-            (FORMAT, crate::memory::PRINT_FORMAT + 1),
+            (FORMAT + 1, UNNAMED_PRINT_FORMAT),
+            (FORMAT, UNNAMED_PRINT_FORMAT + 1),
         ] {
             let mut state = Some(Seen {
                 format,
@@ -492,6 +498,36 @@ mod tests {
             assert_eq!(start(&mut state, &view_reply, &[], true), (vec![], None));
             assert_eq!(start(&mut state, &view_reply, &[], true), (vec![], None));
         }
+    }
+
+    // The file keeps the print format the reply names, never this
+    // client's: a server that prints another way starts it afresh, and a
+    // reply that names none is one of format 2 (#351).
+    #[test]
+    fn a_file_holds_prints_in_the_format_its_replies_name() {
+        let named = |format: Option<u32>, rules: &[(&str, &str, &str)]| StampsReply {
+            print_format: format,
+            ..reply(rules, &[])
+        };
+        let mut state = None;
+        start(&mut state, &named(None, &[("a", "1", "")]), &[], true);
+        assert_eq!(state.as_ref().unwrap().print, UNNAMED_PRINT_FORMAT);
+        let same = named(
+            Some(UNNAMED_PRINT_FORMAT),
+            &[("a", "1", ""), ("b", "2", "")],
+        );
+        assert_eq!(start(&mut state, &same, &[], true).0, ["b"]);
+        let other = named(
+            Some(UNNAMED_PRINT_FORMAT + 1),
+            &[("a", "3", ""), ("b", "4", "")],
+        );
+        assert_eq!(start(&mut state, &other, &[], true), (vec![], None));
+        assert_eq!(state.as_ref().unwrap().print, UNNAMED_PRINT_FORMAT + 1);
+        let added = named(
+            Some(UNNAMED_PRINT_FORMAT + 1),
+            &[("a", "3", ""), ("b", "4", ""), ("c", "5", "")],
+        );
+        assert_eq!(start(&mut state, &added, &[], true).0, ["c"]);
     }
 
     #[test]
