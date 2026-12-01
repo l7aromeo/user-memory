@@ -495,6 +495,61 @@ fn repair_and_reindex_rebuild_a_damaged_keyword_index() {
     );
 }
 
+// A row can hold a word twice: a program named in the title in plain words
+// and as code is both a stem and an anchor of slot 0. The index keeps both,
+// so doctor finds the store sound and repair finds nothing to do. Losing
+// either one, while the other still holds the word, is damage.
+#[test]
+fn a_word_held_as_both_stem_and_anchor_is_sound_until_either_is_lost() {
+    let s = Store::new();
+    let id = s.stored(&[
+        "--category",
+        "workflow",
+        "--title",
+        "Run `pgrep` before restarting",
+        "--content",
+        "pgrep finds the process.",
+    ]);
+    let doctor = || s.command(&[]).arg("doctor").output().unwrap();
+    let sound = || {
+        let out = doctor();
+        assert!(
+            out.status.success()
+                && String::from_utf8_lossy(&out.stdout).contains("Memory index: OK"),
+            "{out:?}"
+        );
+    };
+    sound();
+    let repaired = s.output(&[], &["repair"]);
+    assert!(
+        String::from_utf8_lossy(&repaired.stdout).contains("nothing to repair"),
+        "{repaired:?}"
+    );
+    for column in ["title", "anchors"] {
+        // Removes the word's token from this column of the memory's slot 0.
+        let changed = s
+            .sql()
+            .execute(
+                &format!(
+                    "UPDATE search_words SET {column}=trim(replace(' '||{column}||' ',' '||lower(hex('pgrep'))||' ',' ')) WHERE rowid=(SELECT key FROM search_keys WHERE id=?1)*256 AND instr({column},lower(hex('pgrep')))"
+                ),
+                [&id],
+            )
+            .unwrap();
+        assert_eq!(changed, 1, "{column} held no pgrep");
+        let out = doctor();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains(
+                    "search index: the stored words of 1 memories differ from their text"
+                ),
+            "{column}: {out:?}"
+        );
+        s.output(&[], &["repair"]);
+        sound();
+    }
+}
+
 #[test]
 fn topic_words_that_are_fts_operators_are_plain_words() {
     let s = Store::new();
