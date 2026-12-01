@@ -1459,24 +1459,33 @@ fn a_failed_server_call_fails_the_cli_with_the_servers_reason() {
 
 /// The state folders a server can't make, as `(name, XDG_STATE_HOME and
 /// LOCALAPPDATA)` under `root`: one beneath a file, as for a home of
-/// `/dev/null`, and on Unix one in a folder it can't write, as for a home
-/// on a read-only disk. The second is left out where this process can
-/// write there anyway, as root can.
+/// `/dev/null`, and [`unwritable_state`].
 fn unmakeable_state(root: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
     let file = root.join("a-file");
     fs::write(&file, "").unwrap();
-    let mut states = vec![("beneath a file", file.join("state"))];
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let locked = root.join("locked");
-        fs::create_dir(&locked).unwrap();
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
-        if fs::create_dir(locked.join("probe")).is_err() {
-            states.push(("in a folder it can't write", locked.join("state")));
-        }
-    }
-    states
+    std::iter::once(("beneath a file", file.join("state")))
+        .chain(unwritable_state(root))
+        .collect()
+}
+
+/// On Unix, a state folder in a folder under `root` this process can't
+/// write, as for a home on a read-only disk; none where it can write there
+/// anyway, as root can.
+#[cfg(unix)]
+fn unwritable_state(root: &Path) -> Option<(&'static str, std::path::PathBuf)> {
+    use std::os::unix::fs::PermissionsExt;
+    let locked = root.join("locked");
+    fs::create_dir(&locked).unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+    fs::create_dir(locked.join("probe"))
+        .is_err()
+        .then(|| ("in a folder it can't write", locked.join("state")))
+}
+
+/// Elsewhere none: Windows has no mode bits to take writing away with.
+#[cfg(not(unix))]
+fn unwritable_state(_root: &Path) -> Option<(&'static str, std::path::PathBuf)> {
+    None
 }
 
 // A server whose state folder can't be made, as in the installer's Docker
