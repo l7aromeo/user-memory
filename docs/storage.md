@@ -421,8 +421,9 @@ on Windows), each private to you:
   Deleting it loses only the session's recent steps and what its agents
   were pushed, so a passage may reach them again. `seen-<store key>.json` holds, per
   store, the ids and fingerprints of the rules session start last listed,
-  and the ids of the memories agents had recorded when you were last told,
-  by project key: no memory text or origin. Session start compares against
+  with the number of the way the store made those fingerprints, and the ids
+  of the memories agents had recorded when you were last told, by project
+  key: no memory text or origin. Session start compares against
   it to list new rules ([session hooks](clients.md#session-hooks)); a
   `seen-<store key>.lock` beside it lets two session starts take turns.
   Both go after a year unused: every session start of the store marks them

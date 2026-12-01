@@ -350,7 +350,12 @@ existing category for a new memory (`workflow`, not a new `process`). With
   content, context, reason and scope; no text) in
   `sessions/seen-<store key>.json` beside the snapshots, and compares ids
   and fingerprints, never dates, so an imported rule counts as new and a
-  move, a confirmation or an update that changes nothing doesn't. A rule an
+  move, a confirmation or an update that changes nothing doesn't. The file
+  also keeps how the store made those fingerprints, as the store's reply
+  says, since a memory server may make them differently from this machine.
+  When a store starts making them another way, such as a server upgraded to
+  a release that does, the next session start lists nothing and starts the
+  file afresh, so a rule added just before that start isn't listed. A rule an
   undone import gave back is listed only if a session showed the import's
   version. The first
   session after the upgrade, a machine without the file, and a project it
