@@ -1457,6 +1457,86 @@ fn a_failed_server_call_fails_the_cli_with_the_servers_reason() {
     assert!(!stderr.contains(r#"{"error""#), "{stderr}");
 }
 
+/// The state folders a server can't make, as `(name, XDG_STATE_HOME and
+/// LOCALAPPDATA)` under `root`: one beneath a file, as for a home of
+/// `/dev/null`, and on Unix one in a folder it can't write, as for a home
+/// on a read-only disk. The second is left out where this process can
+/// write there anyway, as root can.
+fn unmakeable_state(root: &Path) -> Vec<(&'static str, std::path::PathBuf)> {
+    let file = root.join("a-file");
+    fs::write(&file, "").unwrap();
+    let mut states = vec![("beneath a file", file.join("state"))];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let locked = root.join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+        if fs::create_dir(locked.join("probe")).is_err() {
+            states.push(("in a folder it can't write", locked.join("state")));
+        }
+    }
+    states
+}
+
+// A server whose state folder can't be made, as in the installer's Docker
+// container, whose home is on its read-only root, keeps no delivery files,
+// so an update that rewords a memory and a forget work: the removal check
+// has nothing to guard there (#355).
+#[test]
+fn a_server_that_cannot_make_its_state_folder_updates_and_forgets() {
+    let root = root();
+    for (case, state) in unmakeable_state(root.path()) {
+        let home = self::root();
+        let state = state.as_os_str().to_str().unwrap();
+        let host = Host::start_with(
+            home,
+            None,
+            &[("XDG_STATE_HOME", state), ("LOCALAPPDATA", state)],
+        );
+        let id = record_on(
+            &host,
+            1,
+            json!({"category":"workflow","context":"Working","title":"Prefer Rust on the server","content":"Prefer Rust on the server","scope":"global","user_confirmed":true}),
+        );
+        let text = |reply: Value| -> Value {
+            serde_json::from_str(reply["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+        };
+        let updated = text(host.rpc(call(
+            3,
+            "update",
+            json!({"memory_id":id,"content":"Prefer Go on the server","user_confirmed":true}),
+        )));
+        assert_eq!(updated["updated"], true, "{case}: {updated}");
+        let shared = rusqlite::Connection::open(host.root.path().join("shared.sqlite3")).unwrap();
+        let content: String = shared
+            .query_row("SELECT content FROM memories WHERE id=?1", [&id], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(content, "Prefer Go on the server", "{case}");
+        let forgotten = text(host.rpc(call(
+            4,
+            "forget",
+            json!({"memory_id":id,"user_confirmed":true}),
+        )));
+        assert_eq!(forgotten["deleted"], true, "{case}: {forgotten}");
+        let left: i64 = shared
+            .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, 0, "{case}");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            root.path().join("locked"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn endpoint_urls_cannot_carry_credentials_queries_or_fragments() {
     let root = root();

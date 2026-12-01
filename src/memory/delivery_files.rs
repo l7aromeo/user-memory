@@ -1492,7 +1492,10 @@ pub(crate) struct Removal {
 /// of them, which readers then take as absent, so neither a hook that took
 /// the lock first nor a write killed after its commit leaves their words in
 /// use. [`Removal::rebuild`] after the commit builds those files again;
-/// [`Removal::abandon`] when the commit fails puts the mark back.
+/// [`Removal::abandon`] when the commit fails puts the mark back. With no
+/// state folder, or a delivery folder that isn't there and can't be made,
+/// as for a server whose home is on a read-only disk, there is nothing to
+/// guard: no file is there, and no hook of this machine can build one.
 pub(crate) fn before_removal(
     db: &Path,
     touched: &HashSet<String>,
@@ -1509,7 +1512,14 @@ pub(crate) fn before_removal(
         return Ok(None);
     };
     let wait = delivery_lock_wait();
-    let Some(lock) = files.lock_until(Instant::now() + wait)? else {
+    let lock = match files.lock_until(Instant::now() + wait) {
+        Ok(lock) => lock,
+        // Looked at after the failure, so a folder another process made
+        // meanwhile is guarded: its files may be under way.
+        Err(_) if !files.dir.exists() => return Ok(None),
+        Err(err) => return Err(err.into()),
+    };
+    let Some(lock) = lock else {
         anyhow::bail!(removing.refusal(files.holder(), wait));
     };
     files.tidy(&lock, None);

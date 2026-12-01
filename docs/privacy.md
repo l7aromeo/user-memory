@@ -89,17 +89,19 @@ reply lists it in `delivery_left`, readers skip it, and the next write or
 `user-memory doctor` deletes it.
 
 On a memory server, a forget or a correction can't reach the client
-machines' delivery index itself. Each client's connector takes the words
-out: at its next poll, within 5 seconds while a session there is active
-and within a minute on a quiet machine, it asks the server what changed
-and writes the files again without them. Until then a hook there may
-still match those words. The hooks read a server's files only while a
-connector runs on the machine and has heard from the server in the last
-three minutes, and only once the files hold every change the connector
-has heard of. A client whose connector doesn't run keeps the files,
-unread, until its next connection, whose first poll takes the words out
-before any hook reads them; its next session start or `user-memory
-doctor` once they are a day old; or uninstall.
+machines' delivery index itself. The server's own machine keeps one only
+for sessions that use its store directly; the installer's Docker server,
+whose state folder can't be made, keeps none. Each client's connector
+takes the words out: at its next poll, within 5 seconds while a session
+there is active and within a minute on a quiet machine, it asks the
+server what changed and writes the files again without them. Until then
+a hook there may still match those words. The hooks read a server's
+files only while a connector runs on the machine and has heard from the
+server in the last three minutes, and only once the files hold every
+change the connector has heard of. A client whose connector doesn't run
+keeps the files, unread, until its next connection, whose first poll
+takes the words out before any hook reads them; its next session start
+or `user-memory doctor` once they are a day old; or uninstall.
 
 A correction keeps the text it replaced in the
 memory's [history](memory-model.md#history) for a year, then drops it as an
