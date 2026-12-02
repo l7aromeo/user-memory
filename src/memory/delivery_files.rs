@@ -27,7 +27,7 @@ use super::{
     Position,
     delivery::{DeliveryIndex, View},
 };
-use crate::{paths, private};
+use crate::{paths, platform::read, private};
 use anyhow::Context;
 use std::{
     collections::HashSet,
@@ -57,19 +57,6 @@ const LOCK_POLL: Duration = Duration::from_millis(5);
 /// never stops either.
 #[cfg(windows)]
 pub(crate) const DELIVERY_REPLACE_WAIT: Duration = Duration::from_secs(2);
-
-/// How long a read of a delivery file tries again while Windows refuses to
-/// open it ([`crate::platform::windows::refused`]): a name another program
-/// deleted without POSIX semantics (a FAT or network volume, or an older
-/// user-memory) until its last reader closes, or a file a program opened
-/// without sharing, as a scanner does for a moment. Short, as a refusal is,
-/// and well inside the tool hook's 100 ms.
-#[cfg(windows)]
-const REFUSED_READ_WAIT: Duration = Duration::from_millis(20);
-
-/// The pause between two tries of a refused read.
-#[cfg(windows)]
-const REFUSED_READ_PAUSE: Duration = Duration::from_millis(2);
 
 /// How long a store's delivery file may go unwritten before session start
 /// deletes it: a scope no session used for a day keeps no copy of its
@@ -735,43 +722,6 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-/// The bytes of the delivery file at `path`, tried again for up to
-/// [`REFUSED_READ_WAIT`] while Windows refuses to open it, so a file that
-/// is there is not taken as missing. Every read of a delivery file goes
-/// through it.
-pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
-    read_refused(path, || {})
-}
-
-/// [`read`], calling `refused` each time Windows refuses the open and the
-/// read is about to try again: a test ends a delete there, at the read's
-/// own moment, where a sleep from another thread can be outlasted by a
-/// stalled runner.
-fn read_refused(path: &Path, refused: impl FnMut()) -> io::Result<Vec<u8>> {
-    #[cfg(not(windows))]
-    {
-        // No open is refused here, so nothing is called.
-        let _ = refused;
-        fs::read(path)
-    }
-    #[cfg(windows)]
-    {
-        let mut refused = refused;
-        let deadline = Instant::now() + REFUSED_READ_WAIT;
-        loop {
-            match fs::read(path) {
-                Err(err)
-                    if crate::platform::windows::refused(&err) && Instant::now() < deadline =>
-                {
-                    refused();
-                    std::thread::sleep(REFUSED_READ_PAUSE);
-                }
-                read => return read,
-            }
-        }
-    }
-}
-
 /// The delivery index at `path`, read through [`read`].
 fn load(path: &Path) -> Result<DeliveryIndex, super::delivery::Error> {
     DeliveryIndex::read(read(path)?)
@@ -885,29 +835,34 @@ mod tests {
         crate::memory::store_position(db).unwrap()
     }
 
-    // Every read and delete of a delivery file goes through `read` and
-    // `remove`, which on Windows try a refused open again and delete with
-    // POSIX semantics (#218): no other `fs::read` or `fs::remove_file` in
-    // this file's code, and none in the remote delivery code.
-    #[test]
-    fn every_read_and_delete_of_a_delivery_file_goes_through_one_helper() {
-        let source = include_str!("delivery_files.rs");
+    /// `source` without its `mod tests`.
+    fn code_of(source: &str) -> String {
         let start = source.find("#[cfg(test)]\nmod tests {").unwrap();
         let end = start + source[start..].find("\n}\n").unwrap();
-        let code = format!("{}{}", &source[..start], &source[end..]);
-        for (call, helper) in [
-            ("fs::read(", "\nfn read_refused(path: &Path"),
-            ("fs::remove_file(", "\nfn remove(path: &Path)"),
-        ] {
-            let start = code.find(helper).unwrap();
-            let body = start..start + code[start..].find("\n}\n").unwrap();
-            let outside: Vec<usize> = code
-                .match_indices(call)
-                .map(|(at, _)| at)
-                .filter(|at| !body.contains(at))
-                .collect();
-            assert!(outside.is_empty(), "{call} outside{helper}: {outside:?}");
-        }
+        format!("{}{}", &source[..start], &source[end..])
+    }
+
+    // Every read and delete of a delivery file goes through
+    // `platform::read` and `remove`, which on Windows try a refused open
+    // again and delete with POSIX semantics (#218): no `fs::read` in this
+    // file's code, no other `fs::remove_file`, and neither in the remote
+    // delivery code.
+    #[test]
+    fn every_read_and_delete_of_a_delivery_file_goes_through_one_helper() {
+        let code = code_of(include_str!("delivery_files.rs"));
+        assert!(!code.contains("fs::read("), "a read past `platform::read`");
+        let helper = "\nfn remove(path: &Path)";
+        let start = code.find(helper).unwrap();
+        let body = start..start + code[start..].find("\n}\n").unwrap();
+        let outside: Vec<usize> = code
+            .match_indices("fs::remove_file(")
+            .map(|(at, _)| at)
+            .filter(|at| !body.contains(at))
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "fs::remove_file( outside{helper}: {outside:?}"
+        );
         assert!(
             !code.contains("DeliveryIndex::load("),
             "an index read past `load`"
@@ -987,25 +942,34 @@ mod tests {
         let started = Instant::now();
         let refused = files.voided().unwrap_err();
         assert!(crate::platform::windows::refused(&refused), "{refused}");
-        assert!(started.elapsed() >= REFUSED_READ_WAIT, "tried again first");
+        assert!(
+            started.elapsed() >= crate::platform::REFUSED_READ_WAIT,
+            "tried again first"
+        );
         drop(held);
         assert_eq!(files.voided().unwrap(), Vec::<String>::new(), "gone");
         // A delete that ends once the read has been refused: the read tries
         // again and finds no file, however long the runner stalls it first.
         // The delete ends at the refusal itself, so no timer orders the two.
-        for stall in [Duration::ZERO, REFUSED_READ_WAIT * 2] {
+        for stall in [Duration::ZERO, crate::platform::REFUSED_READ_WAIT * 2] {
             files.void(&lock, &["named.index".to_owned()]).unwrap();
-            let mut held = Some(crate::platform::windows::pending_delete(&files.void_path()));
-            let found = read_refused(&files.void_path(), || {
-                std::thread::sleep(stall);
-                drop(held.take());
-            });
+            let held = std::rc::Rc::new(std::cell::RefCell::new(Some(
+                crate::platform::windows::pending_delete(&files.void_path()),
+            )));
+            let ending = std::rc::Rc::clone(&held);
+            let found = crate::platform::testing::when_refused(
+                move || {
+                    std::thread::sleep(stall);
+                    drop(ending.borrow_mut().take());
+                },
+                || read(&files.void_path()),
+            );
             assert_eq!(
                 found.unwrap_err().kind(),
                 io::ErrorKind::NotFound,
                 "stalled {stall:?}"
             );
-            assert!(held.is_none(), "refused before the delete ended");
+            assert!(held.borrow().is_none(), "refused before the delete ended");
         }
     }
 
