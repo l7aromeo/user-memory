@@ -7,7 +7,7 @@
 use super::{Connection, Session};
 use crate::{
     memory::{Position, parse_stamps_reply},
-    paths, private,
+    paths, platform, private,
 };
 use std::{
     fs, io,
@@ -112,11 +112,30 @@ impl Files {
         }
     }
 
+    /// The position in the marker and when it was written, from one open
+    /// through [`platform::open_to_read`]: a poll replaces the marker while
+    /// the hooks read it, and on Windows a program that opens the new file
+    /// without sharing, as a scanner does, must not make it count as
+    /// missing (#353). None when it is missing, can't be read or holds no
+    /// position.
+    fn read(&self) -> Option<(Position, SystemTime)> {
+        let mut file = platform::open_to_read(&self.marker).ok()?;
+        let written = file.metadata().and_then(|m| m.modified()).ok()?;
+        let mut text = String::new();
+        io::Read::read_to_string(&mut file, &mut text).ok()?;
+        let text = text.trim_end();
+        (!text.is_empty()).then(|| (Position::kept(text.to_owned()), written))
+    }
+
     /// The position in the marker, whatever its age.
     fn position(&self) -> Option<Position> {
-        let text = fs::read_to_string(&self.marker).ok()?;
-        let text = text.trim_end();
-        (!text.is_empty()).then(|| Position::kept(text.to_owned()))
+        self.read().map(|(position, _)| position)
+    }
+
+    /// How long ago the marker was written, none when [`Files::read`] finds
+    /// none.
+    fn age(&self, now: SystemTime) -> Option<Duration> {
+        self.read().map(|(_, written)| since(written, now))
     }
 
     /// Replaces the marker with `position`, whole: a hook never reads half.
@@ -160,13 +179,13 @@ impl Files {
         let every = poll_every();
         let quiet = age(&self.wanted, now).is_none_or(|age| age > every * QUIET_AFTER_POLLS);
         let interval = if quiet { every * QUIET_POLLS } else { every };
-        let old = |path: &Path| age(path, now).is_none_or(|age| age >= interval);
+        let old = |age: Option<Duration>| age.is_none_or(|age| age >= interval);
+        let marker = self.age(now);
         let claimed = age(&self.claim, now);
         let waiting = claimed.is_some_and(|claimed| {
-            claimed < every * STALE_AFTER_POLLS
-                && age(&self.marker, now).is_none_or(|marker| claimed < marker)
+            claimed < every * STALE_AFTER_POLLS && marker.is_none_or(|marker| claimed < marker)
         });
-        old(&self.marker) && old(&self.claim) && !waiting
+        old(marker) && old(claimed) && !waiting
     }
 
     /// Takes the claim for a poll that [`Files::due`] found due; none when
@@ -363,7 +382,12 @@ pub(crate) fn polled(url: &str) -> Option<Position> {
 /// How long ago `path` was last written, none when it is missing.
 fn age(path: &Path, now: SystemTime) -> Option<Duration> {
     let modified = fs::metadata(path).and_then(|m| m.modified()).ok()?;
-    Some(now.duration_since(modified).unwrap_or_default())
+    Some(since(modified, now))
+}
+
+/// How long before `now` the time `then` was; zero for a time to come.
+fn since(then: SystemTime, now: SystemTime) -> Duration {
+    now.duration_since(then).unwrap_or_default()
 }
 
 /// For a hook: the position the server at `url` was at when its connector
@@ -373,9 +397,8 @@ fn age(path: &Path, now: SystemTime) -> Option<Duration> {
 pub fn position(url: &str) -> Option<Position> {
     let files = Files::of(url)?;
     let _ = touch(&files.wanted);
-    let fresh = age(&files.marker, SystemTime::now())
-        .is_some_and(|age| age <= poll_every() * STALE_AFTER_POLLS);
-    fresh.then(|| files.position()).flatten()
+    let (position, written) = files.read()?;
+    (since(written, SystemTime::now()) <= poll_every() * STALE_AFTER_POLLS).then_some(position)
 }
 
 /// For a hook reading the delivery files of the server at `url` (#180): the
@@ -392,11 +415,10 @@ impl Files {
     /// [`served`] for these files.
     fn served(&self) -> Option<Position> {
         let _ = touch(&self.wanted);
-        let recent = age(&self.marker, SystemTime::now())
-            .is_some_and(|age| age <= poll_every() * QUIET_POLLS * SERVED_AFTER_POLLS);
-        (recent && self.connected())
-            .then(|| self.position())
-            .flatten()
+        let (position, written) = self.read()?;
+        let recent =
+            since(written, SystemTime::now()) <= poll_every() * QUIET_POLLS * SERVED_AFTER_POLLS;
+        (recent && self.connected()).then_some(position)
     }
 }
 
@@ -692,6 +714,40 @@ mod tests {
             3,
             "no temporary file left"
         );
+    }
+
+    // On Windows, a hook that opens the marker while another program holds
+    // it without sharing, as a scanner does with the file a poll just
+    // wrote, tries again and reads it once that handle closes, rather than
+    // taking the marker as missing and delivering nothing (#353). The hold
+    // ends at the refusal itself, so no timer orders the two. A hold that
+    // outlasts the wait gives no position, never a wrong one.
+    #[cfg(windows)]
+    #[test]
+    fn a_hook_reads_a_marker_another_program_holds_for_a_moment() {
+        use std::{cell::RefCell, os::windows::fs::OpenOptionsExt, rc::Rc};
+        let root = tempfile::tempdir().unwrap();
+        let files = Files::in_dir(root.path(), URL);
+        let position = Position::kept("1.0123456789abcdef.7".into());
+        files.write(&position).unwrap();
+        let _connector = files.connect().unwrap();
+        let hold = || {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&files.marker)
+                .unwrap()
+        };
+        let held = Rc::new(RefCell::new(Some(hold())));
+        let ending = Rc::clone(&held);
+        let served = crate::platform::testing::when_refused(
+            move || drop(ending.borrow_mut().take()),
+            || files.served(),
+        );
+        assert!(held.borrow().is_none(), "the open was refused first");
+        assert_eq!(served, Some(position));
+        let _held = hold();
+        assert_eq!(files.served(), None);
     }
 
     #[test]
