@@ -846,7 +846,9 @@ mod tests {
     // `platform::read` and `remove`, which on Windows try a refused open
     // again and delete with POSIX semantics (#218): no `fs::read` in this
     // file's code, no other `fs::remove_file`, and neither in the remote
-    // delivery code.
+    // delivery code. The connector's marker, which the hooks read before
+    // any delivery file of a server, is read only through
+    // `platform::open_to_read` too, its time from that open (#353).
     #[test]
     fn every_read_and_delete_of_a_delivery_file_goes_through_one_helper() {
         let code = code_of(include_str!("delivery_files.rs"));
@@ -872,6 +874,21 @@ mod tests {
             assert!(
                 !remote.contains(call),
                 "src/remote/delivery.rs calls {call}"
+            );
+        }
+        let marker = code_of(include_str!("../remote/marker.rs"));
+        for call in [
+            "fs::read(",
+            "read_to_string(&self.marker",
+            "read_to_string(&files.marker",
+            "metadata(&self.marker",
+            "metadata(&files.marker",
+            "age(&self.marker",
+            "age(&files.marker",
+        ] {
+            assert!(
+                !marker.contains(call),
+                "src/remote/marker.rs reads its marker past `Files::read`: {call}"
             );
         }
     }

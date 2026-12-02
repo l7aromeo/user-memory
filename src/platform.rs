@@ -22,7 +22,8 @@ const REFUSED_READ_PAUSE: std::time::Duration = std::time::Duration::from_millis
 /// Opens `path` to read, on Windows tried again for up to
 /// [`REFUSED_READ_WAIT`] while it refuses the open, so a file that is there
 /// is not taken as missing. Every read of a file that another process
-/// replaces while the hooks read it goes through it: the delivery files.
+/// replaces while the hooks read it goes through it: the delivery files and
+/// the connector's marker.
 pub(crate) fn open_to_read(path: &Path) -> io::Result<File> {
     #[cfg(not(windows))]
     {

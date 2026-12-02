@@ -475,7 +475,10 @@ on Windows), each private to you:
   memory ([recall during the task](how-it-works.md#recall-during-the-task)).
   A prompt whose snapshot
   holds that position asks the server nothing
-  ([session hooks](clients.md#session-hooks)).
+  ([session hooks](clients.md#session-hooks)). Each poll writes
+  `<key>.changed` anew, and a hook reads it as it reads a delivery file:
+  on Windows, an open that another program refuses for a moment, as a
+  scanner does with a file just written, is tried again briefly.
 - `instructions/`: one record per instruction file user-memory wrote, with
   its path, time, size and the SHA-256 of its text, so the next write knows
   nobody has saved the file since
