@@ -2,6 +2,65 @@
 
 What changed in each release, newest first.
 
+## v0.10.3
+
+### Upgrade
+
+Run the installer again on each machine, and on the machine that runs your
+server:
+
+```bash
+curl -fsSL https://github.com/l7aromeo/user-memory/releases/latest/download/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://github.com/l7aromeo/user-memory/releases/latest/download/install.ps1 | iex
+```
+
+- The store keeps its format (schema version 18) and exports stay format
+  version 4, so nothing is migrated, and 0.10.2 can still open the store.
+- No restart: the session hooks and the MCP tools are unchanged, so setup
+  ends with
+  ``Setup complete. Open sessions move to this version on their next memory call.``
+  and Codex needs no new approval.
+- A memory server and its clients work together on 0.10.2 and 0.10.3 in
+  any pairing. The fixes for `update`, `forget` and the keyword index
+  check take effect where the store is, so on a memory server, upgrade
+  the server.
+- A store that 0.10.2 reported as damaged for the reason below is sound.
+  It needs no repair and no restore: `user-memory doctor` passes once
+  0.10.3 opens it.
+
+### Fixed
+
+- **`update` and `forget` work on the installer's Docker server again.**
+  Since 0.10.0 they failed with `Read-only file system (os error 30)`
+  when they changed or removed a memory's text, and the memory stayed as
+  it was. A server installed another way, and a store on your own
+  machine, were not affected.
+- **doctor no longer reports a sound keyword index as damaged.** On a
+  store upgraded to 0.10.2, on your own machine or a memory server's, any
+  memory that names a word both in plain words and as code, such as a
+  program's name, counted as damaged. `user-memory doctor` failed with
+  `search index: the stored words of N memories differ from their text`,
+  and `repair` could not clear it. `project move` refused the store for
+  the same reason, and the check before the next migration would have
+  too.
+- **An upgrade no longer tells open sessions that every memory changed.**
+  After an upgrade to 0.10.2, the next prompt in a session open across it
+  listed every memory as changed, and the agent read each one again. Now
+  a session open across an upgrade that changes what counts as a change
+  to a memory compares only titles and statuses at its next prompt, so a
+  change to a memory's text alone in that interval is not told. The
+  upgrade to 0.10.3 gives no such notice, from 0.10.1 or 0.10.2. With a
+  memory server, this needs the server on 0.10.3 too.
+- **On Windows, a memory server's client no longer misses a step's
+  memories** when another program, such as a virus scanner, opens the
+  connector's marker file as a hook reads it. The hook waits up to 20 ms
+  for the file, as it already did for the delivery files.
+
 ## v0.10.2
 
 ### Upgrade
