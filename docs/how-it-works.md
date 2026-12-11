@@ -295,8 +295,8 @@ it. A date that passes changes nothing stored, so the session keeps the
 earliest date among its memories and, once it passes, the next prompt looks
 at every memory again. What the session changed itself is not repeated
 back to it, unless another session changed the same memory too. When the session's projects change, for example after you edit
-`.user-memory`, the agent links a project or its steps work in another
-repository ([projects](projects.md#repositories-a-session-works-in)), the
+`.user-memory` or the agent links or unlinks a project
+([projects](projects.md#another-repository-for-one-conversation-links)), the
 notice starts with a line
 such as the one below, and the memories of a project that left follow as `<`
 lines: still active, only no longer loaded in this session. The agent moving

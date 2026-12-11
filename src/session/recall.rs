@@ -958,12 +958,14 @@ impl State {
 
 /// The checkouts a session's steps worked in (#326): each one's top
 /// folder, in the order a step first named it, and its project once the
-/// next prompt resolved it (`worked_roots`). A tool hook only finds the top
-/// folder, by files; resolving the project runs git, so it waits for the
-/// prompt, session start or a subagent's start, which join the projects.
-/// The checkout of the session's own folder is kept beside them, resolved,
-/// so a tool hook places the paths in it; it joins nothing until a step
-/// works in it (`stepped`).
+/// next prompt resolved it (`worked_roots`), so a tool hook places a step's
+/// paths in them. A tool hook only finds the top folder, by files;
+/// resolving the project runs git, so it waits for the prompt, session
+/// start or a subagent's start. The checkout of the session's own folder is
+/// kept beside them, resolved. None of them loads a project (#361).
+/// `stepped` says whether a step worked in a checkout. Nothing reads it; it
+/// stays so the layout ([`VERSION`]) does, as dropping it would rebuild the
+/// table and a hook of an older release refuses a newer layout.
 impl State {
     /// Keeps the checkouts whose top folders are `roots`, after those kept
     /// before; one kept already keeps its place.
@@ -987,7 +989,7 @@ impl State {
     }
 
     /// Keeps the checkout at `root` of the session's own folder, with its
-    /// `project`, which joins nothing until a step works in it.
+    /// `project`.
     pub(super) fn keep_own_root(&mut self, root: &str, project: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO worked_roots(root, project, seq, stepped) \
@@ -999,18 +1001,16 @@ impl State {
     }
 
     /// The checkouts kept, first named first, each with its project
-    /// (`None` until resolved, `Some("")` for a checkout with none) and
-    /// whether a step worked in it.
+    /// (`None` until resolved, `Some("")` for a checkout with none).
     pub(super) fn worked_roots(&self) -> Result<Vec<WorkedRoot>> {
         let mut query = self
             .conn
-            .prepare("SELECT root, project, stepped FROM worked_roots ORDER BY seq")?;
+            .prepare("SELECT root, project FROM worked_roots ORDER BY seq")?;
         let rows = query
             .query_map([], |r| {
                 Ok(WorkedRoot {
                     root: r.get(0)?,
                     project: r.get(1)?,
-                    stepped: r.get(2)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -1035,9 +1035,6 @@ pub(super) struct WorkedRoot {
     pub(super) root: String,
     /// Its project: `None` until resolved, empty for none.
     pub(super) project: Option<String>,
-    /// Whether a step worked in it, rather than only being the session's
-    /// own folder's.
-    pub(super) stepped: bool,
 }
 
 /// What the tag check (#121) keeps of a session's checkouts: per working

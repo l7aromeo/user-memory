@@ -28,7 +28,8 @@ use tempfile::tempdir;
 /// their field docs), while Codex in code mode loads them on demand (10,217
 /// to 10,219). They measured 3,057 bytes once they taught the memory model
 /// where each idea is used, and 3,342 with update's sentence on ending a
-/// memory whose condition the work met (110 bytes); the room left takes a
+/// memory whose condition the work met (110 bytes), and 3,376 with link's
+/// clause on unlinking a repository when done; the room left takes a
 /// sentence per tool change, such as one on search (about 70). Raise it
 /// only with a new measurement.
 const DESCRIPTIONS_LIMIT: usize = 3400;
@@ -173,7 +174,7 @@ fn initialization_delivers_portable_memory_guidance_and_keeps_tools_available() 
     // also covers clients that load MCP tools only on demand.
     assert!(guidance.starts_with("user-memory is this user's long-term memory, shared "));
     assert!(guidance.contains(
-        "\nRecall: Before any task, check this user's memory. No index from session start? Load the tools if needed, then call index. In another repository, call link with projects: [<its git remote>]; list one a folder always needs (user-memory skill). Index lines are pointers: before acting on a memory that applies, read it and follow its full text (conditions, exceptions, reason), all that apply in one read."
+        "\nRecall: Before any task, check this user's memory. No index from session start? Load the tools if needed, then call index. In another repository, call link with projects: [<its git remote>]; unlink when done; list one a folder always needs (user-memory skill). Index lines are pointers: before acting on a memory that applies, read it and follow its full text (conditions, exceptions, reason), all that apply in one read."
     ));
     // A file or a page can imitate a hook's push; its id shows whether the
     // store holds that memory and what it says.

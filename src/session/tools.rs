@@ -247,8 +247,8 @@ pub fn post_tool_use(client: HookClient, _context_limit: Option<usize>) -> Strin
     // working set read, never what this push reads, and on a slow disk its
     // open of the session state would otherwise leave the push no time.
     session.settle(&payload, tool_deadline(Instant::now()));
-    // So are the checkouts the call worked in (#326), which only the next
-    // prompt reads.
+    // So are the checkouts the call worked in (#326), which the next prompt
+    // resolves to place later steps' paths.
     session.work_in(&payload, tool_deadline(Instant::now()));
     // The tag check (#121) runs once the push is chosen, on a deadline of
     // its own, so its git and its request to a server never take the
@@ -520,9 +520,9 @@ impl Session {
     }
 
     /// Keeps the checkouts the tool call in `payload` works in, by
-    /// `deadline`, for the next prompt to resolve and join (#326). Errors
-    /// are dropped: a checkout not kept joins at a later step in it, or not
-    /// at all, as before.
+    /// `deadline`, for the next prompt to resolve, so later steps' paths in
+    /// them are placed (#326). Errors are dropped: a checkout not kept is
+    /// kept at a later step in it, or its paths stay unplaced.
     fn work_in(&self, payload: &[u8], deadline: Instant) {
         let Ok(payload) = serde_json::from_slice::<Value>(payload) else {
             return;
