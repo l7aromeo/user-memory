@@ -4,6 +4,7 @@ use crate::private;
 use anyhow::{Context, Result, bail};
 use axum::{Router, http::StatusCode, middleware, routing::get};
 use clap::{Args, Subcommand};
+use futures_core::future::BoxFuture;
 use rmcp::{
     RoleClient, RoleServer, ServiceExt,
     service::{RxJsonRpcMessage, TxJsonRpcMessage},
@@ -137,8 +138,18 @@ impl Connection {
             .reinit_on_expired_session(true);
         Ok(StreamableHttpClientTransport::with_client(client, config))
     }
+    /// rmcp's client handshake over a new transport, on the heap. Its
+    /// future is several KiB, and a hook holds one inside each remote call
+    /// it makes; inline, they and their poll frames took a debug build's
+    /// prompt hook past Windows' 1 MiB main-thread stack.
+    fn handshaking(
+        &self,
+    ) -> Result<BoxFuture<'static, Result<Session, rmcp::service::ClientInitializeError>>> {
+        Ok(Box::pin(().serve(self.transport()?)))
+    }
+
     pub async fn probe(&self) -> Result<()> {
-        let service = tokio::time::timeout(HANDSHAKE_TIMEOUT, ().serve(self.transport()?))
+        let service = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.handshaking()?)
             .await
             .context("Memory server connection timed out")?
             .map_err(|err| {
@@ -167,7 +178,7 @@ impl Connection {
     /// refused token's reason stays in the error's chain for
     /// [`refused::Reason::of`].
     pub async fn handshake(&self) -> Result<serde_json::Value> {
-        let service = tokio::time::timeout(HANDSHAKE_TIMEOUT, ().serve(self.transport()?))
+        let service = tokio::time::timeout(HANDSHAKE_TIMEOUT, self.handshaking()?)
             .await
             .context("Memory server connection timed out")?
             .context("Cannot connect to memory server")?;
@@ -223,7 +234,7 @@ impl Connection {
     /// Opens an MCP session with the server: its handshake, which names the
     /// server's version for [`Connection::call_in`].
     pub(crate) async fn open(&self) -> Result<Session> {
-        tokio::time::timeout(HANDSHAKE_TIMEOUT, ().serve(self.transport()?))
+        tokio::time::timeout(HANDSHAKE_TIMEOUT, self.handshaking()?)
             .await
             .context("Memory server connection timed out")?
             .map_err(|err| refused::told(err, &self.url, Some("Cannot connect to memory server")))
