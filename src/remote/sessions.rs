@@ -1,15 +1,12 @@
 //! The memory server's MCP sessions: rmcp's [`LocalSessionManager`], with
-//! idle sessions closed by what they do rather than by the time since the
-//! session last sent or received a message.
+//! idle sessions closed here rather than by rmcp's own `keep_alive`.
 //!
-//! rmcp closes a session that has seen no message for its `keep_alive`
-//! (5 minutes by default), counted in its worker from the last message. A
-//! tool call still running sends none, so a call past 5 minutes lost its
-//! session and its answer. Here rmcp's timer is off, and a session is
-//! closed once it has had no request for [`SESSION_IDLE`] and no stream
-//! open: a call in flight keeps its answer's stream open, and a client
-//! whose connection dropped has none, since the HTTP server drops a
-//! stream whose connection it can no longer write to.
+//! A session is closed once it has had no request for [`SESSION_IDLE`] and
+//! no stream open: a call in flight keeps its answer's stream open, and a
+//! client whose connection dropped has none, since the HTTP server drops a
+//! stream whose connection it can no longer write to. Closing it here
+//! removes it from rmcp's list at once, so the next request in it is
+//! refused with 404, as for any unknown session.
 
 use futures_core::Stream;
 use rmcp::{
@@ -188,6 +185,13 @@ impl Sessions {
     /// [`Sessions::start`], closing sessions idle for `idle` on `clock`.
     fn start_with(idle: Duration, clock: Clock) -> Arc<Self> {
         let mut inner = LocalSessionManager::default();
+        // rmcp's own idle close keeps sessions with a call in flight or a
+        // stream open (rust-sdk#1509, fixed by rust-sdk#1535 and
+        // rust-sdk#1598), but one it closes with a call in flight stays in
+        // its list while serve drains the call, up to 5 s, answering 500
+        // instead of 404 (rust-sdk#1636). The test
+        // `rmcp_answers_a_session_closed_mid_call_with_500` fails once an
+        // rmcp release removes such a session at once.
         inner.session_config.keep_alive = None;
         let sessions = Arc::new(Self {
             inner,
@@ -395,5 +399,122 @@ mod tests {
         tokio::time::sleep(IDLE * 4).await;
         assert!(lock(&sessions.activities).is_empty());
         assert!(sessions.inner.sessions.read().await.is_empty());
+    }
+
+    /// rmcp's own idle bound in [`rmcp_answers_a_session_closed_mid_call_with_500`]:
+    /// short, so rmcp closes the session early in the test.
+    const PROBE_IDLE: Duration = Duration::from_millis(500);
+
+    /// When the probe asks after its client dropped the call: past
+    /// [`PROBE_IDLE`], with room for a loaded runner to see the drop, and
+    /// well inside the 5 s rmcp's serve takes to drain the call.
+    const PROBE_ASKS_AFTER: Duration = Duration::from_secs(2);
+
+    /// How long the probe's call runs: far past the probe.
+    const PROBE_CALL: Duration = Duration::from_secs(60);
+
+    /// A server whose `tools/list` runs [`PROBE_CALL`].
+    struct SlowList;
+
+    impl rmcp::ServerHandler for SlowList {
+        async fn list_tools(
+            &self,
+            _: Option<rmcp::model::PaginatedRequestParams>,
+            _: rmcp::service::RequestContext<rmcp::RoleServer>,
+        ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+            tokio::time::sleep(PROBE_CALL).await;
+            Ok(rmcp::model::ListToolsResult::default())
+        }
+    }
+
+    /// Sends `body` to `address`'s /mcp, in `session` if given, and reads
+    /// until `until` is in what came back; the connection and what it read.
+    async fn post(
+        address: std::net::SocketAddr,
+        session: Option<&str>,
+        body: &str,
+        until: &str,
+    ) -> (tokio::net::TcpStream, String) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        let session = session
+            .map(|id| format!("Mcp-Session-Id: {id}\r\n"))
+            .unwrap_or_default();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\nMCP-Protocol-Version: 2025-06-18\r\n{session}Connection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        socket.write_all(request.as_bytes()).await.unwrap();
+        let mut seen = Vec::new();
+        let mut chunk = [0; 4096];
+        while !String::from_utf8_lossy(&seen).contains(until) {
+            let read = socket.read(&mut chunk).await.unwrap();
+            if read == 0 {
+                break;
+            }
+            seen.extend_from_slice(&chunk[..read]);
+        }
+        (socket, String::from_utf8_lossy(&seen).into_owned())
+    }
+
+    // Why the server closes idle sessions itself rather than with rmcp's
+    // `keep_alive`: rmcp closes a session whose client dropped a call
+    // still running, but keeps it in its list while serve drains the call,
+    // up to 5 s, and answers a request in it with 500 rather than 404
+    // (rust-sdk#1636). This fails once an rmcp release fixes that; the
+    // switch to rmcp's `keep_alive` is then #368.
+    #[tokio::test]
+    async fn rmcp_answers_a_session_closed_mid_call_with_500() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut sessions = LocalSessionManager::default();
+        sessions.session_config.keep_alive = Some(PROBE_IDLE);
+        let service = rmcp::transport::streamable_http_server::StreamableHttpService::new(
+            || Ok(SlowList),
+            Arc::new(sessions),
+            rmcp::transport::streamable_http_server::StreamableHttpServerConfig::default()
+                .with_allowed_hosts([address.to_string()]),
+        );
+        let router = axum::Router::new().nest_service("/mcp", service);
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let (_, opened) = post(address, None, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}"#, "\"id\":1").await;
+        let session = opened
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("mcp-session-id")
+                    .then(|| value.trim().to_owned())
+            })
+            .unwrap_or_else(|| panic!("no session: {opened}"));
+        post(
+            address,
+            Some(&session),
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\r\n\r\n",
+        )
+        .await;
+        let (call, _) = post(
+            address,
+            Some(&session),
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+            "\r\n\r\n",
+        )
+        .await;
+        drop(call);
+
+        tokio::time::sleep(PROBE_ASKS_AFTER).await;
+        let (_, answer) = post(
+            address,
+            Some(&session),
+            r#"{"jsonrpc":"2.0","id":3,"method":"ping"}"#,
+            "\u{0}",
+        )
+        .await;
+        assert!(
+            answer.starts_with("HTTP/1.1 500") && answer.contains("Session service terminated"),
+            "rmcp may now remove a session closed mid-call at once; if it \
+             answers 404, its keep_alive can replace this module's reaper (#368): {answer}"
+        );
     }
 }
