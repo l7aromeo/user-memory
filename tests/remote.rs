@@ -648,6 +648,25 @@ fn a_resumed_stream_keeps_its_session_until_it_is_dropped() {
     assert_eq!(ping(&host, 4), 404);
 }
 
+// A client listening on the session's own stream, as MCP clients do between
+// calls, keeps the session open past the idle bound with no request. Once
+// it stops listening the idle time starts.
+#[test]
+fn a_listened_session_is_kept_until_its_stream_is_dropped() {
+    let (host, clock) = SessionClock::host();
+    host.rpc(initialize(1));
+    let mut listening = send(&host, "GET", "", "");
+    // The host counts the stream before it sends the stream's headers.
+    let said = read_until(&mut listening, "\r\n\r\n");
+    assert!(said.starts_with("HTTP/1.1 200"), "{said}");
+    assert_eq!(clock.advance(PAST_IDLE), 1, "the listener's stream let go");
+    assert_eq!(notify(&host), 202, "closed while a client listened");
+    drop(listening);
+    clock.until_let_go();
+    clock.advance(PAST_IDLE);
+    assert_eq!(ping(&host, 2), 404, "kept after its listener left");
+}
+
 #[test]
 fn host_requires_authentication_and_two_devices_share_persistent_memory() {
     let host = Host::start(root());
