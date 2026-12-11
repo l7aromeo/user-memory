@@ -380,7 +380,10 @@ pub fn pending_delete(path: &Path) -> std::fs::File {
         .share_mode((FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE).0)
         .open(path)
         .expect("the test's file is there");
-    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // DeleteFile is a Win32 BOOLEAN, one byte that is nonzero for true.
+    let info = FILE_DISPOSITION_INFO {
+        DeleteFile: u8::from(true),
+    };
     let size = u32::try_from(size_of::<FILE_DISPOSITION_INFO>())
         .expect("a one-byte structure's size fits a u32");
     // SAFETY: the handle is `file`'s, open with delete access for the whole
