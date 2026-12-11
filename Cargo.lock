@@ -2054,7 +2054,7 @@ dependencies = [
 
 [[package]]
 name = "user-memory"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
