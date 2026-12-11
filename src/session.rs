@@ -2203,6 +2203,38 @@ fn capped(text: String, limit: usize, unit: FitUnit, note: &str) -> String {
 mod tests {
     use super::*;
 
+    /// The most bytes a hook's future may take. A hook runs on the main
+    /// thread, which Windows gives 1 MiB of stack, and in a debug build each
+    /// nested future is copied through its poll frames, so stack grows by a
+    /// multiple of a future's growth. The bound sits between the prompt
+    /// hook's 25,840 bytes, which fit Windows' stack, and its 28,144 with
+    /// rmcp's client handshake held inline, which overflowed it.
+    const HOOK_FUTURE_BUDGET: usize = 26 * 1024;
+
+    // Each hook that awaits the store or the server keeps its future within
+    // the budget: a large part, such as a remote call's handshake, is boxed
+    // where it is made.
+    #[test]
+    fn every_hook_future_stays_within_the_stack_budget() {
+        let client = HookClient::Claude;
+        let sizes = [
+            (
+                "session-start",
+                size_of_val(&start(PathBuf::from("."), Some(client), None)),
+            ),
+            ("prompt-submit", size_of_val(&prompt_submit(client))),
+            ("subagent-start", size_of_val(&subagent_start(client, None))),
+            ("working-set", size_of_val(&working_set(client, None))),
+            ("pre-compact", size_of_val(&pre_compact(client))),
+        ];
+        for (hook, size) in sizes {
+            assert!(
+                size <= HOOK_FUTURE_BUDGET,
+                "{hook}'s future takes {size} bytes, over {HOOK_FUTURE_BUDGET}: box the part that grew"
+            );
+        }
+    }
+
     // A test's room raises the post-tool push to the floor, and a longer
     // limit keeps its scaled time; the real limits, and none at all, stay
     // as they are, as does every other deadline.
