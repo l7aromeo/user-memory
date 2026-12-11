@@ -26,7 +26,7 @@ doc = false
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
-rmcp = { version = "3.11", features = ["server", "client", "macros", "schemars", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.13", features = ["server", "client", "macros", "schemars", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
 rusqlite = { version = "0.43", features = ["bundled", "backup"] }
 schemars = { version = "1", features = ["uuid1"] }
 uuid = { version = "1", features = ["v4", "serde"] }
@@ -51,7 +51,7 @@ foldhash = { version = "0.2", default-features = false }
 # A condition's date resolves in the user's local zone, with that zone's
 # rules at the date (src/memory/until.rs). The system zone database on
 # Unix; the bundled one on Windows, which has no IANA database of its own.
-jiff = { version = "1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
 
 # serve's stdin reader, which waits for input with poll before each read,
 # so no read is under way when serve hands over by exec (src/handover.rs).
