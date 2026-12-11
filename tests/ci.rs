@@ -259,16 +259,16 @@ fn the_dockerfile_installs_the_toolchain_file_s_rust_on_debian() {
 }
 
 /// The shellcheck the check workflow installs: its latest stable release
-/// when this was written (2026-10-17), checked against koalaman/shellcheck's
+/// when this was written (2026-12-11), checked against koalaman/shellcheck's
 /// releases. The runner's preinstalled one is older and flags lines this one
 /// accepts, so the version is pinned rather than taken from the image.
-const SHELLCHECK: &str = "0.11.0";
+const SHELLCHECK: &str = "0.12.0";
 
 /// The cargo-nextest the check workflow installs for `just check`: its
-/// latest stable release when this was written (2026-10-18), checked
+/// latest stable release when this was written (2026-12-11), checked
 /// against crates.io. Pinned, so CI runs the tests with the nextest
 /// developers use rather than whatever was released last.
-const NEXTEST: &str = "0.9.148";
+const NEXTEST: &str = "0.9.152";
 
 /// The PSScriptAnalyzer the check workflow installs for the install.ps1
 /// tests: its latest stable release when this was written (2026-10-18),

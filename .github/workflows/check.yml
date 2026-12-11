@@ -45,9 +45,9 @@ jobs:
       # cargo-nextest (tests/ci.rs NEXTEST) runs the tests in `just check`.
       - uses: taiki-e/install-action@v2
         with:
-          tool: just,shellcheck@0.11.0,cargo-nextest@0.9.148
+          tool: just,shellcheck@0.12.0,cargo-nextest@0.9.152
       # Quoted: an unquoted ": " would end the YAML scalar.
-      - run: "shellcheck --version | grep -Fx 'version: 0.11.0'"
+      - run: "shellcheck --version | grep -Fx 'version: 0.12.0'"
       # PSScriptAnalyzer at its latest stable release (tests/ci.rs
       # PSSCRIPTANALYZER), for the install.ps1 tests, which need it with pwsh
       # in CI. Both images ship pwsh and this version; installing pins it.
