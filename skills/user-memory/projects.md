@@ -6,7 +6,6 @@ A session loads global memories and the memories of every project it sees. The s
 - `from .user-memory-key, move pending:` a key the folder's key file names besides its git remote; its memories wait for a move (below).
 - `listed in .user-memory:` folders the `.user-memory` file lists.
 - `linked:` projects this conversation linked.
-- `worked in:` repositories this session's steps worked in (a command run there, or a file or path in them), joined at the next prompt for the rest of the session, up to 8. They load in this session only: link one for its other conversations.
 
 Pass the keys exactly as the line gives them.
 
@@ -27,7 +26,8 @@ Both files change what every later session in that folder loads, so write them o
 
 | Situation | Do | User's yes |
 |---|---|---|
-| This conversation needs another repository's memories | `link` it with its git remote or key | not needed |
+| This conversation does real work in another repository | `link` it with its git remote or key; a step there alone loads nothing | not needed |
+| The work in a linked repository moves on | `link` it with unlink: true | not needed |
 | The user asks or states the need to load the same repositories in every session here, such as "it's annoying to link them every time" | Run `user-memory project-id --include <folder>` for each, then report which `@` lines you wrote | their request or stated need is the yes |
 | You inferred the need yourself, such as the user linking the same repositories every session without mentioning it | Propose the `@` lines, then run `user-memory project-id --include <folder>` for each | needed |
 | The user asks or states the need for a key for a new project without git or a remote, such as naming its key | Run `user-memory project-id --set <key>`, then report what you wrote | their request or stated need is the yes |

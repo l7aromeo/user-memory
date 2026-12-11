@@ -854,7 +854,11 @@ after a ref change, when the check looks the tag up with git (budget: two
 pre-tool hook holding back the command a memory recorded just before
 names (budget: `HOLD_LIMIT`; a round that holds nothing within it fails
 the run, with or without `--check-cost`); the
-prompt hook pushing the memory its words name (budget: `PROMPT_LIMIT`).
+prompt hook pushing the memory its words name (budget: `PROMPT_LIMIT`);
+the tool hook in a repository the session never worked in, keeping its
+checkout (budget: `TOOL_HOOK_LIMIT`), and the prompt hook after it
+resolving that checkout with git, which loads nothing (budget:
+`PROMPT_LIMIT`).
 Each of these hook runs is timed in a pair with a start of the same hook
 whose payload names no session, which returns before it reads the store,
 back to back and in an order that alternates from run to run. A line is

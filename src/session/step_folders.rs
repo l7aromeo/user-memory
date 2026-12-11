@@ -1,12 +1,12 @@
 //! The folders a tool step works in, and the checkouts that hold them
-//! (#326): a session's scope follows the repositories its steps work in,
-//! not only its own folder. A command works in the folder each of its
-//! segments runs in and in each folder its path words name; a file tool,
-//! in its file's folder. Only the top folder of each checkout is found
-//! here, by its parent folders alone, with no git spawned
+//! (#326), which place the step's paths for `path` targets: a path is
+//! matched relative to its checkout's top folder. A command works in the
+//! folder each of its segments runs in and in each folder its path words
+//! name; a file tool, in its file's folder. Only the top folder of each
+//! checkout is found here, by its parent folders alone, with no git spawned
 //! ([`walk_to_checkout`]): a tool hook can't afford git's 19 ms a folder.
 //! The project each checkout gives is resolved by git at the next prompt,
-//! session start or subagent start, which joins it to the scope.
+//! session start or subagent start; it loads nothing (#361).
 
 use super::recall::WorkedRoot;
 use crate::{
@@ -20,9 +20,8 @@ use std::path::{Component, Path, PathBuf};
 
 /// The most folders one step counts, in the order it names them: each
 /// costs a walk up its parents, about 0.1 ms, so a `cat` of a thousand
-/// files stays within the tool hook's limit, while a step naming more
-/// repositories than the session joins (`MAX_WORKED_IN`) still has them
-/// all counted.
+/// files stays within the tool hook's limit, while a step naming dozens of
+/// repositories still has them all counted.
 pub(super) const MAX_STEP_FOLDERS: usize = 64;
 
 /// Where a tool step works: each path it touches, absolute, in the order of

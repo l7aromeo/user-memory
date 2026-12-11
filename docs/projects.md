@@ -65,7 +65,6 @@ Projects: github.com/you/notes (this folder); linked: github.com/you/api. Use th
 | `from .user-memory-key, move pending:` | A key file that names another key than the remote ([project move](#when-a-project-gets-a-git-remote-project-move)). |
 | `listed in .user-memory:` | Folders listed in `.user-memory` ([below](#a-folder-of-repositories-user-memory)). |
 | `linked:` | Projects this conversation linked ([links](#another-repository-for-one-conversation-links)). |
-| `worked in:` | Repositories the session's steps worked in ([below](#repositories-a-session-works-in)). |
 
 A group appears only when it has a project. They load in that order, each
 project once. The change notice before each prompt
@@ -81,38 +80,32 @@ Projects changed: - github.com/you/api (no longer listed)
 ### Repositories a session works in
 
 A session started in a folder with no project, or in one repository, often
-works in others: `git -C ../web diff`, `cd api && cargo test`, a read of
-`~/work/api/src/lib.rs`. Each tool step's folders count: the folder a
-command runs in, after its `cd`, `pushd`, `popd` and `git -C`, the folder
-of each path it names, and a file tool's file. In Codex a command's
-`workdir` is its folder (Codex 0.166 and later report it to hooks). Quoted
-text, here-document bodies and `echo` text name no folder.
+reaches others: `git -C ../web diff`, `cd api && cargo test`, a read of
+`~/work/api/src/lib.rs`. A step there loads nothing: a session loads only
+the projects above, so a quick look into another repository brings none of
+its memories into later prompts or command holds.
 
-The step only notes the repository each folder is in. At the next prompt
-its project joins the session, and the notice says so:
+When the agent does real work in another repository, it
+[links](#another-repository-for-one-conversation-links) it, and unlinks it
+once the work moves on. To load a repository in every session in a folder,
+list it in `.user-memory`.
 
-```output
-Projects changed: + github.com/acme/api (worked in)
-```
+Each tool step's folders still count for the memories the session loads: a
+memory's `path` targets are matched relative to the top of the checkout a
+path is in. A step's folders are the folder a command runs in, after its
+`cd`, `pushd`, `popd` and `git -C`, the folder of each path it names, and a
+file tool's file. In Codex a command's `workdir` is its folder (Codex 0.166
+and later report it to hooks). Quoted text, here-document bodies and `echo`
+text name no folder. The step notes the checkout each folder is in, and the
+next prompt finds its project with git; until then only global memories'
+paths hold in it.
 
-Its memories then come as `+` lines and are delivered through the rest of
-the task. Session start after a resume or compaction lists it under
-`worked in:`. The project stays for the rest of the session, wherever the
-session goes next, and leaves only when its repository is removed, as
-`- github.com/acme/api (no longer worked in)`. It belongs to this session
-alone: nothing is stored, and another session or machine doesn't see it.
-To load a repository in every conversation, link it or list it in
-`.user-memory`.
-
-A session joins at most eight repositories this way. Past that, a
-repository joins none and pushes none out, and the notice counts them:
+A session that 0.10.2 or 0.10.3 loaded such a repository in drops it at
+its first prompt after the upgrade, with a line that names the way back:
 
 ```output
-Projects changed: 3 more repositories worked in not loaded; link one to load it
+Projects changed: - github.com/acme/api (worked in; link it to keep it)
 ```
-
-A folder in no repository, or a repository with no remote, key file or
-commit, joins nothing.
 
 When the folder has no project and nothing else loads, the session says so
 instead, and tells the agent what to do:
@@ -259,8 +252,10 @@ root counts, so a session started in `app` loads `app` alone.
 When a session needs another repository for a while, the agent **links** it
 to the conversation. Its memories then load for the rest of that
 conversation, after a resume or compaction too, and on every machine that
-uses the same server. Other conversations do not see the link. Linking
-needs no yes from you: it changes what loads, not what is stored about you.
+uses the same server. Other conversations do not see the link. Once the
+work there moves on, the agent unlinks it, and its memories leave at the
+next prompt. Linking needs no yes from you: it changes what loads, not what
+is stored about you.
 
 Ask your agent, for example: "link github.com/you/api to this conversation".
 

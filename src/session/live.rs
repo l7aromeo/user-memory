@@ -34,13 +34,15 @@ const HEADER: &str = "Memory changed since this session last looked (+ new, ~ ch
 
 /// Where a project the session sees comes from, as the header labels it:
 /// the folder's own key, the key of its `.user-memory-key` that waits for a
-/// move, a folder its `.user-memory` lists, a conversation link, or a
-/// repository the session's steps worked in (#326).
+/// move, a folder its `.user-memory` lists, or a conversation link.
 pub(super) const THIS_FOLDER: &str = "this folder";
 pub(super) const PENDING: &str = "from .user-memory-key, move pending";
 pub(super) const LISTED: &str = "listed in .user-memory";
 pub(super) const LINKED: &str = "linked";
-pub(super) const WORKED_IN: &str = "worked in";
+/// The source of a project loaded because a step worked in its repository,
+/// kept only for snapshots written by 0.10.2 and 0.10.3: such a project
+/// leaves at the session's next prompt, and its line names the way back.
+const WORKED_IN: &str = "worked in";
 
 /// One project a session sees, and where it comes from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,14 +59,13 @@ pub(super) struct Project {
 /// there now, each remembering the folders it was seen from, then those it
 /// saw before from another folder, which a change of folder never drops. A
 /// project leaves when no folder that gave it gives it any more, or, for a
-/// link or a repository worked in, when the link or the repository is
-/// gone: neither comes from the prompt's folder.
+/// link, when the link is gone: it comes from no folder.
 pub(super) fn kept(fresh: Vec<Project>, before: Option<&[Project]>, folder: &str) -> Vec<Project> {
     let before = before.unwrap_or_default();
     let mut projects: Vec<Project> = fresh
         .into_iter()
         .map(|mut project| {
-            if project.source != LINKED && project.source != WORKED_IN {
+            if project.source != LINKED {
                 project.folders.push(folder.to_owned());
             }
             if let Some(old) = before.iter().find(|old| old.key == project.key) {
@@ -128,14 +129,6 @@ pub(super) struct Snapshot {
     /// from a server from before forms, or in a snapshot saved before them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub digest_form: Option<String>,
-    /// How many projects the session's steps worked in that it did not
-    /// join, past its cap of them (#326); none in a snapshot saved before.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub unloaded: usize,
-}
-
-fn is_zero(count: &usize) -> bool {
-    *count == 0
 }
 
 /// The snapshot's file name for `client`'s session `session_id` of the
@@ -396,17 +389,11 @@ fn remove_old(dir: &Path, now: SystemTime) {
 fn dropped(source: &str) -> &'static str {
     match source {
         LINKED => "unlinked",
-        WORKED_IN => "no longer worked in",
+        WORKED_IN => "worked in; link it to keep it",
         LISTED => "no longer listed",
         PENDING => "moved",
         _ => "no longer this folder's",
     }
-}
-
-/// What the notice and the session's header say of the projects its steps
-/// worked in that it did not join (#326): how many, and the way to load one.
-pub(super) fn unloaded_line(count: usize) -> String {
-    format!("{count} more repositories worked in not loaded; link one to load it")
 }
 
 /// The line naming the projects a session gained and lost, or `None` when
@@ -454,14 +441,7 @@ pub(super) fn notice(
     left: &BTreeSet<String>,
     own: &BTreeSet<String>,
 ) -> Option<String> {
-    let mut projects = projects_changed(old.projects.as_deref(), new.projects.as_deref());
-    if new.unloaded > old.unloaded {
-        let unloaded = unloaded_line(new.unloaded);
-        projects = Some(match projects {
-            Some(line) => format!("{line}; and {unloaded}"),
-            None => format!("Projects changed: {unloaded}"),
-        });
-    }
+    let projects = projects_changed(old.projects.as_deref(), new.projects.as_deref());
     // Digests of two forms differ for every memory, as when an upgrade adds
     // a counted column (#350), and a snapshot saved before digests holds
     // each memory's last update in their place: across either, the first
@@ -615,7 +595,6 @@ mod tests {
             changes: Some(Position::default()),
             until: None,
             digest_form: form.map(str::to_owned),
-            unloaded: 0,
         };
         for (was, now, told) in [
             (None, None, true),
@@ -723,7 +702,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         let old = sessions.join("codex-gone.json");
         let recent = sessions.join("codex-recent.json");
@@ -787,7 +765,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         save(&path, &second, &Landing::default()).unwrap();
         assert_eq!(load(&path), Some(second));
@@ -853,7 +830,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         let mut calls = Calls::default();
         write_whole(&mut calls, &snapshot).unwrap();
@@ -870,7 +846,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         save(&path, &told, &Landing::default()).unwrap();
         // Abandoned before it replaced the file: the session keeps what it
@@ -883,7 +858,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         let err = save(&path, &unsaid, &landing).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::Interrupted);
@@ -915,7 +889,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         let mut gained = kept.clone();
         gained.insert(
@@ -931,7 +904,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         assert_eq!(
             notice(&old, &new, &BTreeSet::new(), &BTreeSet::new()).unwrap(),
@@ -949,7 +921,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         assert!(
             notice(&old, &same_memories, &BTreeSet::new(), &BTreeSet::new())
@@ -962,7 +933,6 @@ mod tests {
             changes: None,
             until: None,
             digest_form: None,
-            unloaded: 0,
         };
         assert_eq!(
             notice(&unknown, &same_memories, &BTreeSet::new(), &BTreeSet::new()),
