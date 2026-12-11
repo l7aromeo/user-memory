@@ -87,7 +87,7 @@ jobs:
       # cargo-nextest (tests/ci.rs NEXTEST) runs the tests in `just check`.
       - uses: taiki-e/install-action@v2
         with:
-          tool: just,cargo-nextest@0.9.148
+          tool: just,cargo-nextest@0.9.152
       # PSScriptAnalyzer at the version tests/ci.rs pins, as in the check workflow.
       - run: pwsh -NoProfile -Command "Install-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -Scope CurrentUser -Force"
       - run: pwsh -NoProfile -Command "if (-not ((Get-Module -ListAvailable PSScriptAnalyzer).Version -contains [version]'1.25.0')) { exit 1 }"
