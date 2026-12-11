@@ -1120,7 +1120,7 @@ fn every_release_build_refuses_the_debug_only_commands() {
     let unix = run("The binary");
     for line in [
         "refused=$(\"$binary\" debug-paths 2>&1) && status=0 || status=$?",
-        "if [ \"$status\" -ne 2 ] || ! printf '%s' \"$refused\" | grep -qF \"unrecognized subcommand 'debug-paths'\"; then",
+        "if [ \"$status\" -ne 2 ] || ! grep -qF \"unrecognized subcommand 'debug-paths'\" <<<\"$refused\"; then",
     ] {
         assert!(unix.lines().any(|l| l.trim() == line), "{line}\n{unix}");
     }
