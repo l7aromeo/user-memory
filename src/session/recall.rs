@@ -56,8 +56,9 @@ pub(super) const STRETCH_ACTIONS: i64 = 100;
 pub(super) const SESSION_PUSH_CHARS: usize = 8_000;
 
 /// The passage number that stands for a whole memory, as session start
-/// prints a rule in full: every passage of it counts as shown. Such a row
-/// holds the id as session start prints it, its first characters.
+/// prints a rule in full or `read` returns a memory: every passage of it
+/// counts as shown. Such a row holds the id as it was printed, its first
+/// characters from session start, in full from `read`.
 const WHOLE: i64 = -1;
 
 /// The passage number of a push that named a memory by its id alone
@@ -571,8 +572,9 @@ impl State {
     }
 
     /// What `agent`'s context has in this stretch, so a hook skips it
-    /// before reading any text: the passages pushed or printed whole, the
-    /// passages a hold showed, and for [`Use::Hold`] those it deferred too.
+    /// before reading any text: the passages pushed, the memories printed
+    /// whole or read, the passages a hold showed, and for [`Use::Hold`]
+    /// those it deferred too.
     pub(super) fn handled(&self, agent: &str, by: Use) -> Result<Handled> {
         let (_, actions, _) = context(&self.conn, agent)?;
         let at = actions + by.ahead();
@@ -744,7 +746,7 @@ impl Use {
 #[derive(Debug, Default)]
 pub(super) struct Handled {
     passages: std::collections::HashSet<(String, i64)>,
-    /// The ids, as session start prints them, of memories printed whole.
+    /// The ids, as printed, of memories printed whole or read.
     whole: Vec<String>,
     /// The full ids of memories a push named by the id alone ([`NAMED`]).
     named: Vec<String>,
@@ -767,7 +769,10 @@ impl Handled {
 
 impl State {
     /// Counts `memories` (full ids) as used by `agent`'s context, as `how`
-    /// says, at its current action.
+    /// says, at its current action. A memory `read` returned is in the
+    /// context whole, so it also counts as printed whole ([`mark_whole`]):
+    /// no hook pushes or holds it there until a compaction or the end of the
+    /// stretch (#373).
     pub(super) fn used(&mut self, agent: &str, memories: &[String], how: How) -> Result<()> {
         if memories.is_empty() {
             return Ok(());
@@ -791,6 +796,10 @@ impl State {
                     epoch
                 ],
             )?;
+        }
+        if how == How::Read {
+            let read: Vec<&str> = memories.iter().map(String::as_str).collect();
+            mark_whole(&tx, agent, &read, actions)?;
         }
         tx.commit()?;
         Ok(())

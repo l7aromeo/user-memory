@@ -449,10 +449,11 @@ From user-memory, matching this step (if one applies, read it for the rest first
   project rule session start printed in full counts as pushed to the
   session's agent. A rule a subagent's start printed in full, or one a
   forked Codex sub-agent carries from its parent, counts as pushed to that
-  subagent.
+  subagent. A memory an agent read in full with `read` counts as pushed,
+  whole, to that agent.
 - **Compaction and clear:** after a compaction the passages already pushed
-  may be pushed again when the work matches them, as the earlier copies
-  are gone, except what the working set prints again
+  and the memories read may be pushed again when the work matches them, as
+  the earlier copies are gone, except what the working set prints again
   ([after compaction](#after-compaction)); a `/clear` also forgets the
   steps; a resumed session keeps both.
 - **Time:** a tool hook has 100 ms. The push after a prompt and the one
