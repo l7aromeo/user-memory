@@ -285,3 +285,33 @@ fn rows(unsent: &[Unsent], projects: &[String]) -> Vec<Use> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    // A read counts only the memories its reply returned in full: a page of
+    // a category read, never the ids asked for, nor those it names as
+    // unknown, filtered out or forgotten (#373). `index` reads nothing.
+    #[test]
+    fn a_read_counts_only_the_memories_its_reply_returned() {
+        let [paged, next, unknown, excluded, forgotten] =
+            [1, 2, 3, 4, 5].map(|n| format!("{n:08}-0000-4000-8000-000000000000"));
+        let reply = json!({
+            "memories": [{"id": paged}, {"id": next}],
+            "next_cursor": "c2",
+            "unknown": [unknown],
+            "excluded": [{"id": excluded, "status": "stale"}],
+            "forgotten": [{"id": forgotten, "history": []}],
+        });
+        let payload = json!({
+            "tool_name": READ_CLAUDE,
+            "tool_input": {"ids": [unknown, excluded, forgotten], "category": "build"},
+            "tool_response": [{"type": "text", "text": reply.to_string()}],
+        });
+        assert_eq!(used_by(&payload), Some((How::Read, vec![paged, next])));
+        let index = json!({"tool_name": "mcp__user-memory__index", "tool_response": reply});
+        assert_eq!(used_by(&index), None);
+    }
+}

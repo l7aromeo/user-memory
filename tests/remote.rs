@@ -7320,6 +7320,37 @@ fn a_server_s_agent_s_note_holds_to_be_weighed_and_one_of_a_rule_s_type_never() 
     assert!(machine.after("wish", "t-1", PUBLISH).contains(&line));
 }
 
+// A server's memory the context read in full with `read`, whose reply comes
+// from the server, holds it no more, as on a local store (#373).
+#[test]
+fn a_server_s_memory_read_in_full_does_not_hold_its_context() {
+    let host = Host::start(root());
+    let note = publish_note(&host, 1, "lesson", "quokka-pack publish goes out unchecked");
+    let machine = Machine::of(&host, Duration::from_millis(300), &[]);
+    let _connector = machine.connector();
+    machine.hook_with("session-start", "s", json!({"source": "startup"}));
+    machine.marker();
+    let held = held_by(
+        &title_line(
+            &note,
+            "An agent's note: ",
+            "quokka-pack publish goes out unchecked",
+        ),
+        true,
+    );
+    machine.until_held(PUBLISH, &held);
+
+    machine.hook_with("session-start", "read", json!({"source": "startup"}));
+    let reply = json!({"memories": [{"id": note}]}).to_string();
+    machine.hook_with(
+        "post-tool-use",
+        "read",
+        json!({"tool_name":"mcp__user-memory__read","tool_input":{"ids":[note]},"tool_use_id":"t-1",
+               "tool_response":[{"type":"text","text":reply}]}),
+    );
+    assert_eq!(machine.before("read", "t-2", PUBLISH), None);
+}
+
 // With no title in time the hold names its memory by the id alone, with no
 // word on whose it is (#328). The connector holds its answer until the test
 // lets it go, and the hook returns while it is held, so the hook gives up on

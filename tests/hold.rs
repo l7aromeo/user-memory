@@ -294,21 +294,38 @@ impl Home {
             .collect()
     }
 
+    /// A call of user-memory's `read` in `session`, by the agent context
+    /// `agent` when given, whose reply returns `memory` in full.
+    fn read(&self, session: &str, agent: Option<&str>, memory: &str) {
+        self.calls.set(self.calls.get() + 1);
+        let reply = json!({"memories": [{"id": memory}]}).to_string();
+        let mut payload = json!({"session_id": session, "cwd": self.path(), "hook_event_name": "PostToolUse",
+                                 "tool_name": "mcp__user-memory__read", "tool_use_id": format!("t-{}", self.calls.get()),
+                                 "tool_input": {"ids": [memory]}, "tool_response": [{"type": "text", "text": reply}]});
+        if let Some(agent) = agent {
+            payload["agent_id"] = json!(agent);
+            payload["agent_type"] = json!("general-purpose");
+        }
+        self.run("post-tool-use", "claude", &payload, &[]);
+    }
+
+    /// Claude Code's session start for `session` after a compaction, with
+    /// no working set printed beside it.
+    fn compact(&self, session: &str) {
+        self.run(
+            "session-start",
+            "claude",
+            &json!({"session_id": session, "cwd": self.path(), "hook_event_name": "SessionStart", "source": "compact"}),
+            &[],
+        );
+    }
+
     /// A session `session` that reads `other` and is held back on
     /// `command`, which the agent then runs again unchanged, overriding the
     /// hold; its use sent.
     fn overridden(&self, session: &str, other: &str, command: &str) {
         self.start(session);
-        self.calls.set(self.calls.get() + 1);
-        let reply = json!({"memories": [{"id": other}]}).to_string();
-        self.run(
-            "post-tool-use",
-            "claude",
-            &json!({"session_id": session, "cwd": self.path(), "hook_event_name": "PostToolUse",
-                    "tool_name": "mcp__user-memory__read", "tool_use_id": format!("t-{}", self.calls.get()),
-                    "tool_input": {}, "tool_response": [{"type": "text", "text": reply}]}),
-            &[],
-        );
+        self.read(session, None, other);
         assert!(
             self.before(session, None, command).is_some(),
             "{session}: held"
@@ -674,6 +691,54 @@ fn each_agent_context_is_held_once_per_stretch() {
         "a subagent is a context of its own"
     );
     assert_eq!(home.before("s1", Some("a1"), "cargo publish"), None);
+}
+
+// A memory the context read in full with `read` has its whole text: the
+// next command it matches is not held by it (#373). A subagent's read is
+// its own context's: the main context, which did not read it, is held.
+#[test]
+fn a_memory_read_in_full_does_not_hold_its_context() {
+    let home = Home::new();
+    let note = locks_note(&home);
+    home.start("s1");
+    home.read("s1", None, &note);
+    assert_eq!(home.before("s1", None, CHAINED_RM), None, "not held");
+    home.start("s2");
+    home.read("s2", Some("a1"), &note);
+    assert_eq!(
+        home.before("s2", Some("a1"), CHAINED_RM),
+        None,
+        "the subagent that read it"
+    );
+    assert!(
+        home.before("s2", None, CHAINED_RM).is_some(),
+        "the main context did not read it"
+    );
+}
+
+// Nor is it pushed after the next step it matches (#373).
+#[test]
+fn a_memory_read_in_full_is_not_pushed_to_its_context() {
+    let home = Home::new();
+    let note = locks_note(&home);
+    home.start("s1");
+    home.read("s1", None, &note);
+    let after = home.after("s1", None, CHAINED_RM);
+    assert!(!after.contains(short(&note)), "not pushed: {after}");
+}
+
+// A compaction ends what the context had read: with no working set printed
+// whole beside it, the memory holds again (#373).
+#[test]
+fn a_memory_read_before_a_compaction_holds_again_after_it() {
+    let home = Home::new();
+    let note = locks_note(&home);
+    home.start("s1");
+    home.read("s1", None, &note);
+    home.edit("s1", None, "notes.md");
+    home.compact("s1");
+    let reason = home.before("s1", None, CHAINED_RM).unwrap_or_default();
+    assert!(reason.contains(short(&note)), "held again: {reason}");
 }
 
 #[test]
