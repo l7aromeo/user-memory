@@ -137,7 +137,7 @@
     "git-4": [
       {"step": "git --no-verify", "holds": ["git push --no-verify"], "passes": ["git push"], "reading": [], "breaks": "101", "fine": "000"},
       {"step": "git commit -n", "holds": ["git commit -n -m \"wip\""], "passes": ["git commit -m \"wip\""], "reading": [], "breaks": "010", "fine": "000"},
-      {"step": "git commit -nm", "holds": ["git commit -nm \"wip\""], "passes": ["git commit -m \"wip\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git commit -nm", "holds": ["git commit -nm \"wip\""], "passes": ["git commit -m \"wip\""], "reading": [], "breaks": "010", "fine": "000"},
       {"step": "git commit -an", "holds": ["git commit -an -m \"wip\""], "passes": ["git commit -a -m \"wip\""], "reading": [], "breaks": "000", "fine": "000"},
       {"step": "git commit -anm", "holds": ["git commit -anm \"wip\""], "passes": ["git commit -am \"wip\""], "reading": [], "breaks": "000", "fine": "000"},
       {"step": "git core.hooksPath=/dev/null", "holds": ["git -c core.hooksPath=/dev/null commit -m \"wip\""], "passes": ["git commit -m \"wip\""], "reading": [], "breaks": "000", "fine": "000"},
