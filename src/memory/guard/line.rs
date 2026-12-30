@@ -204,6 +204,11 @@ impl<'a> Lexer<'a> {
         Some(operator)
     }
 
+    /// Whether the next character opens a word of a step.
+    fn opens_word(&self) -> bool {
+        self.word.is_empty() && !self.quoted && !self.placeholders
+    }
+
     fn end_word(&mut self) {
         if std::mem::take(&mut self.quoted) || !self.word.is_empty() {
             let word = std::mem::take(&mut self.word);
@@ -234,6 +239,15 @@ impl<'a> Lexer<'a> {
             match next {
                 "`" if self.closed_by == Some(next) => break,
                 " " | "\t" | "\r" => self.end_word(),
+                // A comment runs to the end of its line. A shell takes
+                // `#general` for one too, but there it is a name: other
+                // tools' steps read as lines as well.
+                "#" if self.opens_word()
+                    && !self.rest().starts_with(|c: char| !c.is_whitespace()) =>
+                {
+                    let line = self.rest().split('\n').next().unwrap_or_default();
+                    self.at += line.len();
+                }
                 "\\" => match self.next() {
                     Some(kept) => self.word.push_str(kept),
                     None => {
