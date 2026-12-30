@@ -1,7 +1,7 @@
 //! What a line's words are, and what the agent is told. How guards hold is
 //! tried on whole rules in `tests/guards.rs`.
 
-use super::line::{Part, of_step};
+use super::line::{Part, Role, of_step};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -17,12 +17,14 @@ fn entry(step: &str, unless: &[&str], holds: &[&str], passes: &[&str]) -> Entry 
 }
 
 /// The commands of a line, `|` before one a pipe feeds, with each word a
-/// redirection names in `[ ]`.
+/// redirection names in `[ ]` and each here-document in `{ }`.
 fn read(line: &str) -> Vec<String> {
     let part = |part: &Part| {
-        let words = part.words().map(|word| match word.file {
-            true => format!("[{}]", word.text),
-            false => word.text.to_owned(),
+        let words = part.words().chain(part.documents());
+        let words = words.map(|word| match word.role {
+            Role::Own => word.text.to_owned(),
+            Role::File => format!("[{}]", word.text),
+            Role::Document => format!("{{{}}}", word.text),
         });
         let words: Vec<String> = words.collect();
         format!("{}{}", if part.piped { "| " } else { "" }, words.join("·"))
@@ -47,7 +49,7 @@ fn a_line_reads_as_the_commands_it_runs() {
         ("a $(b (c) d) e", &["b", "c", "d", "a·$·e"]),
         (
             "a -m \"$(cat <<'E'\nrm b\nE\n)\" c",
-            &["cat", "a·-m·$(cat <<'E'\n)·c"],
+            &["cat·{rm b\n}", "a·-m·$(cat <<'E'\n)·c·{rm b\n}"],
         ),
         (
             "echo $((1 << 2)) > a\nb",
@@ -99,11 +101,22 @@ fn a_line_reads_as_the_commands_it_runs() {
             "send #general a#b 'x' '# y' \\# z",
             &["send·#general·a#b·x·# y·#·z"],
         ),
-        // A here-document's body is text.
-        ("cat <<'E' > a\nrm b\nE\nls", &["cat·>·[a]", "edit·a", "ls"]),
-        ("tee a <<-E\n\trm b\n\tE", &["tee·a"]),
-        ("tee a <<E\nrm b", &["tee·a"]),
-        ("a <<E\n E\nE x\n\nE\nb", &["a", "b"]),
+        // A here-document's body is text its command reads. What it
+        // substitutes runs, unless the delimiter is quoted.
+        (
+            "cat <<'E' > a\nrm b\nE\nls",
+            &["cat·>·[a]·{rm b\n}", "edit·a", "ls"],
+        ),
+        (
+            "a <<A <<B | c\n1\nA\n2\nB\nd",
+            &["a·{1\n}·{2\n}", "| c", "d"],
+        ),
+        ("a <<E\n$(b) \\`c\\`\nE", &["a·{$(b) \\`c\\`\n}", "b"]),
+        ("a <<'E'\n$(b)\nE", &["a·{$(b)\n}"]),
+        ("a <<E", &["a"]),
+        ("tee a <<-E\n\trm b\n\tE", &["tee·a·{\trm b\n}"]),
+        ("tee a <<E\nrm b", &["tee·a·{rm b}"]),
+        ("a <<E\n E\nE x\n\nE\nb", &["a·{ E\nE x\n\n}", "b"]),
         // A line cut off reads to its end.
         ("mail send ana it's late", &["mail·send·ana·its late"]),
         (r"git push \", &[r"git·push·\"]),
@@ -263,6 +276,12 @@ fn always_fine_covers_the_kind_of_a_step_and_never_a_known_break() {
         assert_eq!(settled.is_fine(&step(line), &fine), covered, "{line}");
     }
     assert_eq!(settled.always_fine(&step("rm migrations/2.sql")), None);
+    // One script says nothing about another.
+    let script = |body: &str| step(&format!("run migrations <<E\n{body}\nE"));
+    assert_eq!(settled.always_fine(&script("ls")), None);
+    let any = BTreeSet::from([["run", "migrations"].map(str::to_owned).to_vec()]);
+    assert!(settled.is_fine(&step("run migrations"), &any));
+    assert!(!settled.is_fine(&script("ls"), &any));
     let without = Settled::settle(&entry("git push", &[], &["git push"], &["ls"])).unwrap();
     assert_eq!(without.always_fine(&step("git push -v")), None);
 }

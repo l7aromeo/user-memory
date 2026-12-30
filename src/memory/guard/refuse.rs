@@ -1,6 +1,7 @@
 //! What the agent is told about a guard that doesn't work, or that likely
 //! misses: which word failed, and what to write instead.
 
+use super::find::Texts;
 use super::line::{self, CutOff, Word, placeholder};
 use super::word::{Edge, Given, JOINTS, Wanted};
 use super::{Entry, MAX_ENTRIES, MIN_PASSES, Settled, Step};
@@ -189,7 +190,11 @@ fn why_not(said: &str, example: &str) -> String {
         )
     };
     let wanted: Vec<Wanted> = parts.iter().flatten().cloned().map(Wanted::plain).collect();
-    let have: Vec<Word> = step.parts.iter().flat_map(|part| part.words()).collect();
+    let have: Vec<Word> = step
+        .parts
+        .iter()
+        .flat_map(|part| Texts::All.words_of(part))
+        .collect();
     for wanted in &wanted {
         if have.iter().any(|&word| plain(word, wanted)) {
             continue;
@@ -220,7 +225,8 @@ fn why_not(said: &str, example: &str) -> String {
     }
     let together = step.parts.iter().any(|part| {
         let mut wanted = wanted.iter();
-        wanted.all(|wanted| part.words().any(|word| plain(word, wanted)))
+        let words = Texts::All.words_of(part);
+        wanted.all(|wanted| words.iter().any(|&word| plain(word, wanted)))
     });
     if !together && parts.len() == 1 {
         return "its words stand in different parts of that line. Each part of a chain, a pipe or `$( )` is a step of its own, so name one of them, or write a pipe as `a | b`".to_owned();

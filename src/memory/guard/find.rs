@@ -1,6 +1,6 @@
 //! The words of a guard in one command of a step.
 
-use super::line::{Part, Word};
+use super::line::{Part, Role, Word};
 use super::word::{Edge, FOLDERS, Given, Wanted, glued};
 
 /// How a guard's words are read. The examples settle it
@@ -22,13 +22,40 @@ pub(crate) struct Reading {
     pub(crate) star: bool,
 }
 
+/// The texts a guard's words are looked for in, besides a command's own
+/// words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Texts {
+    None,
+    Quoted,
+    /// Here-documents too.
+    All,
+}
+
+impl Texts {
+    /// The words of a command, and the here-documents it reads when they
+    /// count.
+    pub(super) fn words_of(self, part: &Part) -> Vec<Word<'_>> {
+        let documents = part.documents().filter(|_| self == Self::All);
+        part.words().chain(documents).collect()
+    }
+}
+
 /// What a command gives the placeholders of `wanted`, when it holds its
 /// words as `reading` has them.
-pub(super) fn fits(wanted: &[Wanted], part: &Part, reading: Reading) -> Option<Given> {
-    if !wanted.iter().all(|wanted| part.may_have(&wanted.runs)) {
+pub(super) fn fits(
+    wanted: &[Wanted],
+    part: &Part,
+    reading: Reading,
+    texts: Texts,
+) -> Option<Given> {
+    let documents = texts == Texts::All;
+    let mut each = wanted.iter();
+    if !each.all(|wanted| part.may_have(&wanted.runs, documents)) {
         return None;
     }
-    let words: Vec<Word> = part.words().collect();
+    let words = texts.words_of(part);
+    let in_text = texts != Texts::None;
     let Reading {
         quoted,
         loose,
@@ -36,17 +63,19 @@ pub(super) fn fits(wanted: &[Wanted], part: &Part, reading: Reading) -> Option<G
         first,
         ..
     } = reading;
+    let quoted = quoted && in_text;
     let (opening, rest) = wanted.split_first()?;
     if opening.is_flag() {
         let mut given = Given::default();
-        return follows(wanted, &words, &mut given, true, edge, true, None).then_some(given);
+        return follows(wanted, &words, &mut given, true, edge, in_text, None).then_some(given);
     }
     for (k, &word) in words.iter().enumerate() {
-        let named = (!word.file)
+        let own = word.role == Role::Own;
+        let named = own
             .then(|| glued(word.text).or_else(|| word.text.strip_prefix("--")))
             .flatten()
             .filter(|name| !name.is_empty());
-        if word.is_flag() && named.is_none() || first && !word.file && assignment(word.text) {
+        if word.is_flag() && named.is_none() || first && own && assignment(word.text) {
             continue;
         }
         let plain = Word::plain(named.unwrap_or(word.text));
@@ -60,7 +89,15 @@ pub(super) fn fits(wanted: &[Wanted], part: &Part, reading: Reading) -> Option<G
             let begun = quoted.then(|| opening.inside(plain, 0)).flatten();
             let begun = begun.map(|end| end + word.text.len() - plain.text.len());
             let after = if begun.is_some() { k } else { k + 1 };
-            if follows(rest, &words[after..], &mut given, loose, edge, true, begun) {
+            if follows(
+                rest,
+                &words[after..],
+                &mut given,
+                loose,
+                edge,
+                in_text,
+                begun,
+            ) {
                 return Some(given);
             }
         }
@@ -162,7 +199,7 @@ pub(super) fn follows(
 /// Whether it can be a subcommand's name: it opens with a letter and is no
 /// path.
 fn is_name(wanted: &Wanted) -> bool {
-    !wanted.file
+    wanted.role == Role::Own
         && wanted.text.starts_with(|c: char| c.is_ascii_alphabetic())
         && !wanted.text.contains(FOLDERS)
 }

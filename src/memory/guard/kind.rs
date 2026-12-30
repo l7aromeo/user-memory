@@ -3,7 +3,7 @@
 //! `wc -l a/b.md` and `wc -l a/c.md` are one kind; `yq .x a.yaml` and
 //! `yq -i .x a.yaml` are two.
 
-use super::line::{Word, in_word};
+use super::line::{Role, Word, in_word};
 use super::word::{FOLDERS, Given, JOINTS, Wanted, glued};
 use super::{Settled, Step};
 use std::collections::BTreeSet;
@@ -16,7 +16,8 @@ pub(crate) type Kind = Vec<String>;
 
 impl Settled {
     /// The kind of each command of `step` that has all the entry's words;
-    /// none when that can't be told.
+    /// none when that can't be told, as for a command that reads a
+    /// here-document, which may be any script.
     pub(crate) fn kinds(&self, step: &Step) -> BTreeSet<Kind> {
         let wanted: Vec<&Wanted> = self.words.step.iter().flatten().collect();
         let mut kinds = BTreeSet::new();
@@ -42,11 +43,19 @@ impl Settled {
                         .next()
                         .unwrap_or_default()
                         .to_owned(),
-                    None if !word.file && is_name(word.text) => word.text.to_owned(),
+                    None if word.role == Role::Own && is_name(word.text) => word.text.to_owned(),
                     None => LEFT_OUT.to_owned(),
                 });
             }
+            if part.documents().len() > 0 {
+                for (n, wanted) in wanted.iter().enumerate() {
+                    found[n] |= part.documents().any(|text| self.names(wanted, text));
+                }
+            }
             if found.iter().all(|&found| found) {
+                if part.documents().len() > 0 {
+                    return BTreeSet::new();
+                }
                 kinds.insert(kind);
             }
         }
@@ -76,7 +85,8 @@ impl Settled {
         let takes = |word| wanted.takes(word, &mut Given::default(), self.reading.edge, true);
         wanted.is_letter_of(word)
             || takes(word)
-            || !word.file && glued(word.text).is_some_and(|value| takes(Word::plain(value)))
+            || word.role == Role::Own
+                && glued(word.text).is_some_and(|value| takes(Word::plain(value)))
     }
 }
 

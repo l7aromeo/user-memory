@@ -1,6 +1,6 @@
 //! One word of a guard against one word of a step.
 
-use super::line::{Word, in_word, is_flag, placeholder};
+use super::line::{Role, Word, in_word, is_flag, placeholder};
 use super::seen;
 
 /// The marks that join names into one word: a path, a list, a setting, an
@@ -64,7 +64,7 @@ enum Piece {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Wanted {
     pub(super) text: String,
-    pub(super) file: bool,
+    pub(super) role: Role,
     /// The text in its pieces, without a leading `./` and a closing `/`.
     pieces: Vec<Piece>,
     /// It begins with a dot: the ending of a name, such as `.pdf`.
@@ -93,10 +93,10 @@ impl Wanted {
             Piece::Placeholder(_) => None,
         });
         let longest = texts.max_by_key(String::len);
-        let longest = longest.filter(|_| word.file || !is_flag(word.text));
+        let longest = longest.filter(|_| !word.is_flag());
         Self {
             text: word.text.to_owned(),
-            file: word.file,
+            role: word.role,
             runs: seen::runs(&longest.unwrap_or_default()).collect(),
             pieces,
             ending: bare.starts_with('.'),
@@ -105,7 +105,7 @@ impl Wanted {
     }
 
     pub(super) fn is_flag(&self) -> bool {
-        !self.file && is_flag(&self.text)
+        self.role == Role::Own && is_flag(&self.text)
     }
 
     /// Whether it has a placeholder.
@@ -122,7 +122,7 @@ impl Wanted {
     /// The same word, as it is found in a step whose redirections don't
     /// matter.
     pub(super) fn plain(mut self) -> Self {
-        self.file = false;
+        self.role = Role::Own;
         self
     }
 
@@ -143,7 +143,7 @@ impl Wanted {
         edge: Edge,
         quoted: bool,
     ) -> bool {
-        if self.file != word.file {
+        if (self.role == Role::File) != (word.role == Role::File) {
             return false;
         }
         let word = bare(word.text);
@@ -238,12 +238,15 @@ impl Wanted {
 
     /// Whether it is one of the letters of `word`: `-r` in `-rf`.
     pub(super) fn is_letter_of(&self, word: Word<'_>) -> bool {
-        !self.file && !word.file && is_letter_of(&self.text, word.text)
+        self.role == Role::Own && word.role == Role::Own && is_letter_of(&self.text, word.text)
     }
 
     /// Where it ends inside a quoted text, looked for from `start`.
     pub(super) fn inside(&self, word: Word<'_>, start: usize) -> Option<usize> {
-        if self.file && !word.file || self.open() || !word.text.contains(char::is_whitespace) {
+        if self.role == Role::File && word.role != Role::File
+            || self.open()
+            || !word.text.contains(char::is_whitespace)
+        {
             return None;
         }
         find_word(word.text, &self.text, start).filter(|&end| end > 0)
