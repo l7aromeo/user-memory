@@ -23,7 +23,7 @@ pub(crate) use kind::Kind;
 pub(crate) use refuse::{Refusal, advice};
 pub(crate) use word::{Edge, Given};
 
-use find::Texts;
+use find::{Look, Texts};
 use line::{Part, Role};
 use serde::Deserialize;
 use word::Wanted;
@@ -215,6 +215,12 @@ impl Settled {
             quoted_clears,
             ..
         } = self.reading;
+        let look = Look {
+            loose: true,
+            edge,
+            quoted: quoted_clears,
+            options_quoted: quoted_clears,
+        };
         self.words.unless.iter().any(|unless| {
             span.iter().any(|part| {
                 let mut words = self.texts.words_of(part);
@@ -222,7 +228,7 @@ impl Settled {
                     word.role = Role::Own;
                 }
                 let mut given = Given::default();
-                find::follows(unless, &words, &mut given, true, edge, quoted_clears, None)
+                find::follows(unless, &words, &mut given, look, None)
             })
         })
     }

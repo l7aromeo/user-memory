@@ -67,8 +67,20 @@ pub(super) fn fits(
     let (opening, rest) = wanted.split_first()?;
     if opening.is_flag() {
         let mut given = Given::default();
-        return follows(wanted, &words, &mut given, true, edge, in_text, None).then_some(given);
+        let look = Look {
+            loose: true,
+            edge,
+            quoted: in_text,
+            options_quoted: quoted,
+        };
+        return follows(wanted, &words, &mut given, look, None).then_some(given);
     }
+    let look = Look {
+        loose,
+        edge,
+        quoted: in_text,
+        options_quoted: false,
+    };
     for (k, &word) in words.iter().enumerate() {
         let own = word.role == Role::Own;
         let named = own
@@ -89,15 +101,7 @@ pub(super) fn fits(
             let begun = quoted.then(|| opening.inside(plain, 0)).flatten();
             let begun = begun.map(|end| end + word.text.len() - plain.text.len());
             let after = if begun.is_some() { k } else { k + 1 };
-            if follows(
-                rest,
-                &words[after..],
-                &mut given,
-                loose,
-                edge,
-                in_text,
-                begun,
-            ) {
+            if follows(rest, &words[after..], &mut given, look, begun) {
                 return Some(given);
             }
         }
@@ -106,6 +110,19 @@ pub(super) fn fits(
         }
     }
     None
+}
+
+/// How the words after a guard's first one are looked for.
+#[derive(Clone, Copy)]
+pub(super) struct Look {
+    /// See [`Reading::loose`].
+    pub(super) loose: bool,
+    pub(super) edge: Edge,
+    /// They may stand inside quoted text.
+    pub(super) quoted: bool,
+    /// Options may too. One belongs to the command it stands with, so in
+    /// `git commit -m "explain --no-verify"` it is no option of `git`.
+    pub(super) options_quoted: bool,
 }
 
 /// Whether `words` hold what `wanted` asks for, in its order; options may
@@ -117,11 +134,15 @@ pub(super) fn follows(
     wanted: &[Wanted],
     words: &[Word<'_>],
     given: &mut Given,
-    loose: bool,
-    edge: Edge,
-    quoted: bool,
+    look: Look,
     begun: Option<usize>,
 ) -> bool {
+    let Look {
+        loose,
+        edge,
+        quoted,
+        options_quoted,
+    } = look;
     let mut taken = vec![false; words.len()];
     let mut rest = Vec::with_capacity(wanted.len());
     let mut i = 0;
@@ -132,6 +153,7 @@ pub(super) fn follows(
             continue;
         }
         let is_option = |k: usize, given: &mut Given| {
+            let quoted = options_quoted || begun.is_some() && k == 0;
             part.is_letter_of(words[k]) || part.takes(words[k], given, edge, quoted)
         };
         let mut free = (0..words.len()).filter(|&k| !taken[k]);
