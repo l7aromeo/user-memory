@@ -145,6 +145,13 @@ mod tests {
                 &json!({"type":"fact","origin":"claude:session/a"}),
             ),
         );
+        stored(
+            &db,
+            &rule(
+                "The build takes long",
+                &json!({"type":"fact","origin":"claude:session/b"}),
+            ),
+        );
         let export: ExportMemories = serde_json::from_value(json!({"name":"all.json"})).unwrap();
         export_named(&db, &export).unwrap();
         crate::memory::update(
@@ -191,6 +198,11 @@ mod tests {
                 json!({"memory_id":tabs,"distinct_from":[lint],"user_confirmed":true}),
             ),
             ("forget", json!({"memory_id":fact,"user_confirmed":true})),
+            // The call itself would copy the store first.
+            (
+                "forget",
+                json!({"origin":"claude:session/b","user_confirmed":true}),
+            ),
             (
                 "record",
                 rule(
