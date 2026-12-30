@@ -392,7 +392,9 @@ From user-memory, matching this step (if one applies, read it for the rest first
   command, nor is a here-document's body (the lines after `<<'EOF'` up to
   `EOF`), which is text the command reads. A shell that runs one as its
   script (`bash <<'EOF'`) is the exception: its commands are matched as
-  the line's own.
+  the line's own. What quoted text or a here-document substitutes
+  (`$(...)`) runs, so it is matched too, unless single quotes or a quoted
+  `'EOF'` keep it as text. A comment is not matched.
 - **A memory's targets:** a memory recorded with `applies_to` is pushed at
   a command or a file only through its targets, and its text picks the
   passage shown. A `command` target is named when one command of the step

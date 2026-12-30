@@ -773,8 +773,8 @@ releases never build, as they never build `user-memory-fake`.
 
 That binary compiles the matcher and the modules it uses from their own
 files, through a `#[path]` mirror of `src/memory`: `delivery.rs`,
-`matcher.rs`, `words.rs`, `index/passages.rs`, `index/stems.rs` and
-`index/weights.rs`. Each says so at its top. A mirrored file that starts
+`line.rs`, `matcher.rs`, `words.rs`, `index/passages.rs`,
+`index/stems.rs` and `index/weights.rs`. Each says so at its top. A mirrored file that starts
 using a module outside the mirror breaks that binary's build, which `just
 check` builds with every target; move what it needs into a mirrored file
 instead.
