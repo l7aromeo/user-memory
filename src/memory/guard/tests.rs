@@ -3,6 +3,7 @@
 
 use super::line::{Part, of_step};
 use super::*;
+use std::collections::BTreeSet;
 
 fn entry(step: &str, unless: &[&str], holds: &[&str], passes: &[&str]) -> Entry {
     let owned = |texts: &[&str]| texts.iter().map(|&text| text.to_owned()).collect();
@@ -189,6 +190,37 @@ fn a_thing_named_behind_several_words_is_offered_alone() {
             .and_then(|told| told.split("protects `").nth(1)?.split('`').next());
         assert_eq!(named, thing, "{told:?}");
     }
+}
+
+#[test]
+fn always_fine_covers_the_kind_of_a_step_and_never_a_known_break() {
+    let guard = entry(
+        "migrations",
+        &["cat"],
+        &["rm migrations/1.sql"],
+        &["cat migrations/1.sql"],
+    );
+    let settled = Settled::settle(&guard).unwrap();
+    let step = Step::read;
+    let fine: BTreeSet<Kind> = settled
+        .always_fine(&step("wc -l migrations/1.sql"))
+        .unwrap();
+    assert_eq!(
+        fine,
+        BTreeSet::from([["wc", "-l", "migrations"].map(str::to_owned).to_vec()])
+    );
+    for (line, covered) in [
+        ("wc -l db/migrations/2.sql", true),
+        ("/usr/bin/wc -l migrations", true),
+        ("wc -c migrations/1.sql", false),
+        ("wc -l migrations/1.sql; rm migrations/1.sql", false),
+        ("wc -l other", false),
+    ] {
+        assert_eq!(settled.is_fine(&step(line), &fine), covered, "{line}");
+    }
+    assert_eq!(settled.always_fine(&step("rm migrations/2.sql")), None);
+    let without = Settled::settle(&entry("git push", &[], &["git push"], &["ls"])).unwrap();
+    assert_eq!(without.always_fine(&step("git push -v")), None);
 }
 
 #[test]

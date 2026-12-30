@@ -10,6 +10,7 @@
 //! its own files.
 
 mod find;
+mod kind;
 mod line;
 mod refuse;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod tests;
 mod word;
 
 pub(crate) use find::Reading;
+pub(crate) use kind::Kind;
 pub(crate) use refuse::{Refusal, advice};
 pub(crate) use word::{Edge, Given};
 
