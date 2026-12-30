@@ -9,12 +9,21 @@
 //! call's own fields, so it shows what would be stored.
 
 use super::{
-    Memory, TITLE_LIMIT, clean, read::standing_rule, schema::get, until::Zone, write::is_live,
+    Memory, TITLE_LIMIT, clean,
+    read::{rule_condition, standing_rule},
+    schema::get,
+    until::Zone,
+    write::is_live,
 };
 use anyhow::Result;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use uuid::Uuid;
+
+/// Rules one list names, by title, before it counts the rest: an import
+/// can bring hundreds, and twenty titles are a list a person reads.
+pub(super) const RULES_LISTED: usize = 20;
 
 /// Whose word lets a write touch a rule.
 #[derive(Clone, Copy)]
@@ -51,10 +60,20 @@ impl Consent<'_> {
 pub struct Question {
     /// The words shown to the user.
     pub text: String,
-    /// The SHA-256 of [`text`](Self::text) and of each rule changed or
-    /// ended as it was: a yes counts for nothing else, and not once one of
-    /// those rules has changed.
+    /// The SHA-256 of [`text`](Self::text) and of the rules it is about in
+    /// full: a yes counts for nothing else, and not once one of those
+    /// rules has changed.
     pub digest: String,
+}
+
+impl Question {
+    /// `text`, about the rules in `seen`: those a write changes or ends as
+    /// they were, and those it stores that `text` does not show in full.
+    fn new<'s>(text: String, seen: impl IntoIterator<Item = &'s Seen>) -> Self {
+        let rules: Vec<Value> = seen.into_iter().map(Seen::state).collect();
+        let digest = crate::setup::sha256(json!([text, rules]).to_string().as_bytes());
+        Self { text, digest }
+    }
 }
 
 /// What a write came to.
@@ -116,6 +135,153 @@ impl Seen {
     fn reads_as(&self, other: &Self) -> bool {
         self.shown() == other.shown() && self.memory.until == other.memory.until
     }
+
+    /// All that tells one version of the rule from another, for a digest.
+    fn state(&self) -> Value {
+        json!([
+            self.memory.id,
+            self.memory.memory_type,
+            self.in_force,
+            self.shown(),
+            self.memory.until
+        ])
+    }
+}
+
+/// Every rule in the store by id, in force or not.
+pub(super) fn rules(conn: &Connection) -> Result<BTreeMap<Uuid, Seen>> {
+    let ids = conn
+        .prepare(&format!(
+            "SELECT id FROM memories WHERE {}",
+            rule_condition()
+        ))?
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut rules = BTreeMap::new();
+    for id in ids {
+        let id = Uuid::parse_str(&id)?;
+        rules.extend(Seen::now(conn, id)?.map(|seen| (id, seen)));
+    }
+    Ok(rules)
+}
+
+/// What a write that touches many memories does to the rules, from
+/// [`rules`] before and after it.
+#[derive(Default)]
+struct Changes<'a> {
+    /// New ones, and those in force again.
+    adds: Vec<&'a Seen>,
+    /// Those that read differently now, as they were and as they are.
+    changes: Vec<(&'a Seen, &'a Seen)>,
+    /// Those no longer in force, as they were.
+    ends: Vec<&'a Seen>,
+}
+
+impl<'a> Changes<'a> {
+    fn between(before: &'a BTreeMap<Uuid, Seen>, after: &'a BTreeMap<Uuid, Seen>) -> Self {
+        let mut found = Self::default();
+        for (id, now) in after {
+            match before.get(id) {
+                Some(was) if was.in_force && !now.in_force => {}
+                Some(was) if was.in_force == now.in_force => {
+                    if !was.reads_as(now) {
+                        found.changes.push((was, now));
+                    }
+                }
+                _ if now.in_force => found.adds.push(now),
+                _ => {}
+            }
+        }
+        found.ends = before
+            .iter()
+            .filter(|(id, was)| was.in_force && !after.get(id).is_some_and(|now| now.in_force))
+            .map(|(_, was)| was)
+            .collect();
+        found
+    }
+}
+
+/// The question an import needs, or the undoing of one, as `what` names
+/// it: one for all the rules it adds, changes and ends, with their number.
+/// `None` when it leaves every rule as it was.
+pub(super) fn of_import(
+    what: &str,
+    before: &BTreeMap<Uuid, Seen>,
+    after: &BTreeMap<Uuid, Seen>,
+) -> Option<Question> {
+    let Changes {
+        adds,
+        changes,
+        ends,
+    } = Changes::between(before, after);
+    let changed: Vec<&Seen> = changes.iter().map(|(_, now)| *now).collect();
+    let parts = [("adds", &adds), ("changes", &changed), ("ends", &ends)];
+    let parts: Vec<_> = parts
+        .iter()
+        .filter(|(_, rules)| !rules.is_empty())
+        .collect();
+    let counts: Vec<String> = parts
+        .iter()
+        .map(|(verb, rules)| {
+            let unit = if rules.len() == 1 { "rule" } else { "rules" };
+            format!("{verb} {} {unit}", rules.len())
+        })
+        .collect();
+    let counts = match counts.as_slice() {
+        [] => return None,
+        [only] => only.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    };
+    let mut lines = vec![format!("{}, which {counts}?", visible(what))];
+    for (verb, rules) in parts {
+        lines.push(format!("It {verb}:"));
+        lines.extend(listed(rules));
+    }
+    // The titles are not the rules: the yes covers their full text, so a
+    // file changed while the question is open asks again.
+    let seen = adds
+        .iter()
+        .chain(&ends)
+        .copied()
+        .chain(changes.iter().flat_map(|(was, now)| [*was, *now]));
+    Some(Question::new(lines.join("\n"), seen))
+}
+
+/// The question a forget of `count` memories needs, from [`rules`] before
+/// and after it. `None` when no rule in force goes.
+pub(super) fn of_forget(
+    before: &BTreeMap<Uuid, Seen>,
+    after: &BTreeMap<Uuid, Seen>,
+    count: usize,
+    zone: Zone,
+) -> Option<Question> {
+    let gone = Changes::between(before, after).ends;
+    let mut lines = match gone.as_slice() {
+        [] => return None,
+        [one] => in_full("Forget your rule", &one.memory, zone),
+        several => {
+            let mut lines = vec![format!("Forget {} of your rules?", several.len())];
+            lines.extend(listed(several));
+            lines
+        }
+    };
+    match count.saturating_sub(gone.len()) {
+        0 => {}
+        1 => lines.push("1 other memory goes too.".into()),
+        others => lines.push(format!("{others} other memories go too.")),
+    }
+    Some(Question::new(lines.join("\n"), gone))
+}
+
+/// The question before `rule`'s condition ends it, on what the agent saw.
+/// `None` for a note, or a rule already out of force.
+pub(super) fn of_end(rule: &Seen, evidence: &str, zone: Zone) -> Option<Question> {
+    if !rule.in_force {
+        return None;
+    }
+    let mut lines = in_full("End your rule", &rule.memory, zone);
+    lines.push(format!("What the agent saw: {}", visible(evidence)));
+    Some(Question::new(lines.join("\n"), [rule]))
 }
 
 /// The question a write needs, read inside its transaction once it has
@@ -148,26 +314,38 @@ pub(super) fn of(
         return Ok(None);
     }
     let text = wording(&after, was, &ended, zone);
-    let touched: Vec<_> = before
-        .iter()
-        .filter(|seen| standing_rule(&seen.memory))
-        .map(|seen| {
-            json!([
-                seen.memory.id,
-                seen.memory.memory_type,
-                seen.in_force,
-                seen.shown(),
-                seen.memory.until
-            ])
-        })
-        .collect();
-    let digest = crate::setup::sha256(json!([text, touched]).to_string().as_bytes());
-    Ok(Some(Question { text, digest }))
+    let touched = before.iter().filter(|seen| standing_rule(&seen.memory));
+    Ok(Some(Question::new(text, touched)))
 }
 
-/// The question's words: the one place that decides what the user reads.
-/// The first line is the whole question; the lines after it give the rule
-/// in full and what it replaces.
+// The question's words. The first line is the whole question; the lines
+// after it give the rule in full, or name the rules when there are many.
+
+/// `ask` about `rule`, then all it says.
+fn in_full(ask: &str, rule: &Memory, zone: Zone) -> Vec<String> {
+    let mut lines = vec![format!("{ask} for {}: {}?", place(rule), title(rule))];
+    if rule.content != rule.title {
+        lines.push(visible(&rule.content));
+    }
+    lines.extend(notes(rule, zone));
+    lines
+}
+
+/// The titles of `rules`, each with where it holds, up to [`RULES_LISTED`].
+fn listed(rules: &[&Seen]) -> Vec<String> {
+    let mut lines: Vec<String> = rules
+        .iter()
+        .take(RULES_LISTED)
+        .map(|seen| format!("- {} ({})", title(&seen.memory), place(&seen.memory)))
+        .collect();
+    if rules.len() > RULES_LISTED {
+        lines.push(format!("- and {} more", rules.len() - RULES_LISTED));
+    }
+    lines
+}
+
+/// The words for one memory stored: a new or changed rule and what it
+/// replaces, or the rules a note ends.
 fn wording(after: &Seen, was: Option<&Seen>, ended: &[&Seen], zone: Zone) -> String {
     let rule = &after.memory;
     if !standing_rule(rule) {
@@ -175,14 +353,7 @@ fn wording(after: &Seen, was: Option<&Seen>, ended: &[&Seen], zone: Zone) -> Str
             return String::new();
         };
         let mut lines = match others {
-            [] => vec![
-                format!(
-                    "End your rule for {}: {}?",
-                    place(&first.memory),
-                    title(&first.memory)
-                ),
-                visible(&first.memory.content),
-            ],
+            [] => in_full("End your rule", &first.memory, zone),
             _ => {
                 let mut lines = vec![format!(
                     "End {} of your rules for {}?",
@@ -210,11 +381,7 @@ fn wording(after: &Seen, was: Option<&Seen>, ended: &[&Seen], zone: Zone) -> Str
         Some(_) => "Change your rule",
         None => "Save as your rule",
     };
-    let mut lines = vec![format!("{ask} for {}: {}?", place(rule), title(rule))];
-    if rule.content != rule.title {
-        lines.push(visible(&rule.content));
-    }
-    lines.extend(notes(rule, zone));
+    let mut lines = in_full(ask, rule, zone);
     if let Some(was) = was {
         lines.extend(earlier(&was.memory, rule, zone));
     }
@@ -318,7 +485,8 @@ mod tests {
     use super::*;
     use crate::memory::{
         schema::connect,
-        write::{record_with, update_with},
+        transfer::{export_named, import_named_with},
+        write::{forget_with, record_with, update_with},
     };
     use std::path::{Path, PathBuf};
 
@@ -355,6 +523,15 @@ mod tests {
     fn update(db: &Path, input: &Value, consent: Consent<'_>) -> Outcome {
         let input = serde_json::from_value(input.clone()).unwrap();
         update_with(db, input, Zone::Hosted, consent).unwrap()
+    }
+
+    fn forget(db: &Path, input: &Value, consent: Consent<'_>) -> Outcome {
+        let input = serde_json::from_value(input.clone()).unwrap();
+        forget_with(db, input, Zone::Hosted, consent).unwrap()
+    }
+
+    fn import(db: &Path, input: &Value, consent: Consent<'_>) -> Outcome {
+        import_named_with(db, &serde_json::from_value(input.clone()).unwrap(), consent).unwrap()
     }
 
     fn asked(outcome: Outcome) -> Question {
@@ -558,7 +735,7 @@ mod tests {
             (json!({"reason":"Diffs."}), format!("{head}\nReason: Diffs.")),
             (json!({"until":{"date":"2999-01-01T00:00:00Z"}}), format!("{head}\nHolds: until 2999-01-01T00:00:00Z")),
             (json!({"scope":"project","project":"acme"}), "Change your rule for acme: Always use tabs?\nAlways use tabs, in every file.\nApplies when: In code.\nBefore, it was for: every project".to_owned()),
-            (json!({"type":"fact"}), "End your rule for every project: Always use tabs?\nAlways use tabs, in every file.\nIt would stay as a note (fact): Always use tabs".to_owned()),
+            (json!({"type":"fact"}), "End your rule for every project: Always use tabs?\nAlways use tabs, in every file.\nApplies when: In code.\nIt would stay as a note (fact): Always use tabs".to_owned()),
         ] {
             let mut input = json!({"memory_id":tabs});
             input.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
@@ -668,6 +845,254 @@ mod tests {
         let again = held(&s.db, &input, record, Some(&question.digest));
         assert_eq!(again.text, question.text);
         assert_ne!(again.digest, question.digest);
+    }
+
+    /// The copies of the store a forget made before it deleted.
+    fn copies(db: &Path) -> usize {
+        std::fs::read_dir(db.with_file_name("backups")).map_or(0, |files| {
+            files
+                .filter(|file| {
+                    let name = file.as_ref().unwrap().file_name();
+                    name.to_string_lossy().contains("-forget-")
+                })
+                .count()
+        })
+    }
+
+    #[test]
+    fn forgetting_a_rule_in_force_asks_and_a_note_needs_the_flag() {
+        let s = store();
+        let tabs = stored(&s.db, &rule(TABS, json!({"context":"In code."})));
+        let question = held(&s.db, &json!({"memory_id":tabs}), forget, None);
+        assert_eq!(
+            question.text,
+            "Forget your rule for every project: Always use tabs?\nAlways use tabs, in every file.\nApplies when: In code."
+        );
+        let fact = stored(&s.db, &rule("Oslo", json!({"type":"fact"})));
+        let mut input = json!({"memory_id":fact});
+        let reason = reply(forget(&s.db, &input, Consent::App(None)))["reason"].to_string();
+        assert!(reason.contains("pass user_confirmed"), "{reason}");
+        input["user_confirmed"] = json!(true);
+        assert_eq!(
+            reply(forget(&s.db, &input, Consent::App(None)))["deleted"],
+            true
+        );
+        let yes = Consent::App(Some(&question.digest));
+        assert_eq!(
+            reply(forget(&s.db, &json!({"memory_id":tabs}), yes))["deleted"],
+            true
+        );
+    }
+
+    #[test]
+    fn forgetting_a_conversation_asks_once_and_copies_the_store_only_after_a_yes() {
+        let s = store();
+        let chat = "claude:session/a";
+        let from = |title: &str, more: Value| {
+            let mut input = rule(title, more);
+            input["origin"] = json!(chat);
+            stored(&s.db, &input)
+        };
+        from(TABS, json!({}));
+        from(
+            "Indent YAML by two",
+            json!({"scope":"project","project":"acme"}),
+        );
+        from(
+            "Oslo",
+            json!({"type":"fact","content":"The office is in Oslo."}),
+        );
+        // A rule that ended is no longer followed, and still goes.
+        let lint = from("Lint by hand", json!({"until":{"text":"the linter is in"}}));
+        let end = json!({"memory_id":lint,"ended":"`just lint` passed.","user_confirmed":true});
+        reply(update(&s.db, &end, Consent::Flag));
+        // Stated elsewhere too, so it stays and no question names it.
+        from("Sign commits", json!({}));
+        let kept = &contents(&s.db).0;
+        let kept = kept.iter().find(|m| m.title == "Sign commits").unwrap().id;
+        let again = rule(
+            "Sign commits",
+            json!({"confirms":kept,"origin":"claude:session/b","user_confirmed":true}),
+        );
+        reply(record(&s.db, &again, Consent::Flag));
+
+        let input = json!({"origin":chat});
+        let question = held(&s.db, &input, forget, None);
+        let mut lines: Vec<&str> = question.text.lines().collect();
+        lines[1..3].sort_unstable();
+        assert_eq!(
+            lines,
+            [
+                "Forget 2 of your rules?",
+                "- Always use tabs (every project)",
+                "- Indent YAML by two (acme)",
+                "2 other memories go too."
+            ]
+        );
+        assert_eq!(copies(&s.db), 0, "a question left a copy behind");
+        let out = reply(forget(&s.db, &input, Consent::App(Some(&question.digest))));
+        assert_eq!((&out["count"], copies(&s.db)), (&json!(4), 1), "{out}");
+    }
+
+    #[test]
+    fn a_rule_s_condition_ends_it_only_on_a_yes_to_the_evidence_shown() {
+        let s = store();
+        let until = json!({"until":{"text":"the linter is in"}});
+        let tabs = stored(&s.db, &rule(TABS, until.clone()));
+        let input = json!({"memory_id":tabs,"ended":"`just lint` passed."});
+        let question = held(&s.db, &input, update, None);
+        assert_eq!(
+            question.text,
+            "End your rule for every project: Always use tabs?\nAlways use tabs, in every file.\nHolds: until an agent reports, with evidence, that the linter is in\nWhat the agent saw: `just lint` passed."
+        );
+        let other = json!({"memory_id":tabs,"ended":"I think so."});
+        held(&s.db, &other, update, Some(&question.digest));
+        let yes = Consent::App(Some(&question.digest));
+        assert_eq!(reply(update(&s.db, &input, yes))["ended"], true);
+        // Out of force it is no longer followed, so forgetting it takes the
+        // flag, as a note does.
+        let gone = json!({"memory_id":tabs,"user_confirmed":true});
+        assert_eq!(
+            reply(forget(&s.db, &gone, Consent::App(None)))["deleted"],
+            true
+        );
+        // An agent's note ends on the evidence alone.
+        let mut note = rule("Lint by hand", until);
+        note["type"] = json!("lesson");
+        let note = stored(&s.db, &note);
+        let input = json!({"memory_id":note,"ended":"`just lint` passed."});
+        assert_eq!(
+            reply(update(&s.db, &input, Consent::App(None)))["ended"],
+            true
+        );
+    }
+
+    /// Exports what `from` holds as `shared.json` into `to`'s exports.
+    fn shared(from: &Path, to: &Path) {
+        let request = json!({"name":"shared.json","overwrite":true});
+        for db in [from, to] {
+            export_named(db, &serde_json::from_value(request.clone()).unwrap()).unwrap();
+        }
+        let file = |db: &Path| db.with_file_name("exports").join("shared.json");
+        std::fs::write(file(to), std::fs::read(file(from)).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_import_asks_once_with_the_number_of_rules_and_so_does_its_undo() {
+        let (from, to) = (store(), store());
+        let tabs = stored(&from.db, &rule(TABS, json!({})));
+        let spaces = stored(&from.db, &rule("Indent YAML by two", json!({})));
+        shared(&from.db, &to.db);
+        let input = json!({"name":"shared.json","apply":true,"on_conflict":"use-file"});
+        let first = held(&to.db, &input, import, None);
+        assert!(
+            first
+                .text
+                .starts_with("Import shared.json, which adds 2 rules?\nIt adds:\n- "),
+            "{}",
+            first.text
+        );
+        for line in [
+            "- Always use tabs (every project)",
+            "- Indent YAML by two (every project)",
+        ] {
+            assert!(
+                first.text.lines().any(|shown| shown == line),
+                "{}",
+                first.text
+            );
+        }
+        // The file changes while the question is open: the titles shown are
+        // the same, the rule is not.
+        let edit = |change: Value| {
+            let mut input = change;
+            input["user_confirmed"] = json!(true);
+            assert_eq!(
+                reply(update(&from.db, &input, Consent::Flag))["updated"],
+                true
+            );
+            shared(&from.db, &to.db);
+        };
+        edit(json!({"memory_id":tabs,"content":"Tabs, but not in YAML."}));
+        let second = held(&to.db, &input, import, Some(&first.digest));
+        assert_eq!(second.text, first.text);
+        let out = reply(import(&to.db, &input, Consent::App(Some(&second.digest))));
+        assert_eq!(out["applied"], true, "{out}");
+        assert!(out.get("reason").is_none(), "{out}");
+
+        // Taking the file's side of a conflict changes one and ends one.
+        edit(json!({"memory_id":tabs,"title":"Tabs, except in YAML"}));
+        edit(json!({"memory_id":spaces,"type":"fact"}));
+        let third = held(&to.db, &input, import, None);
+        assert_eq!(
+            third.text,
+            "Import shared.json, which changes 1 rule and ends 1 rule?\nIt changes:\n- Tabs, except in YAML (every project)\nIt ends:\n- Indent YAML by two (every project)"
+        );
+        let undo = json!({"import":out["import"]});
+        let question = held(&to.db, &undo, forget, None);
+        let name = out["import"].as_str().unwrap();
+        assert!(
+            question
+                .text
+                .starts_with(&format!("Undo the import {name}, which ends 2 rules?")),
+            "{}",
+            question.text
+        );
+        assert_eq!(copies(&to.db), 0);
+    }
+
+    #[test]
+    fn an_import_without_rules_or_with_conflicts_asks_nobody() {
+        let (from, to) = (store(), store());
+        let fact = stored(&from.db, &rule("Oslo", json!({"type":"fact"})));
+        shared(&from.db, &to.db);
+        let mut input = json!({"name":"shared.json","apply":true});
+        // Without the flag it stays the preview it is where no app asks.
+        let preview = reply(import(&to.db, &input, Consent::App(None)));
+        assert_eq!(preview, reply(import(&to.db, &input, Consent::Flag)));
+        assert_eq!(preview["applied"], false);
+        input["user_confirmed"] = json!(true);
+        assert_eq!(
+            reply(import(&to.db, &input, Consent::App(None)))["applied"],
+            true
+        );
+        let edit = json!({"memory_id":fact,"type":"value","user_confirmed":true});
+        reply(update(&from.db, &edit, Consent::Flag));
+        shared(&from.db, &to.db);
+        let blocked = reply(import(&to.db, &input, Consent::App(None)));
+        assert_eq!(blocked["applied"], false, "{blocked}");
+    }
+
+    #[test]
+    fn a_long_list_of_rules_is_cut_and_counted() {
+        let s = store();
+        let seen: BTreeMap<Uuid, Seen> = (0..RULES_LISTED + 3)
+            .map(|n| {
+                let id = stored(
+                    &s.db,
+                    &rule(
+                        &format!("{n}{n}{n} wombat{n}"),
+                        json!({"category":format!("c{n}"),"content":format!("quokka{n}")}),
+                    ),
+                );
+                (
+                    id,
+                    Seen::now(&connect(&s.db).unwrap(), id).unwrap().unwrap(),
+                )
+            })
+            .collect();
+        let question = of_import("Import a.json", &BTreeMap::new(), &seen).unwrap();
+        assert!(
+            question
+                .text
+                .starts_with("Import a.json, which adds 23 rules?")
+        );
+        assert!(
+            question.text.ends_with("\n- and 3 more"),
+            "{}",
+            question.text
+        );
+        assert_eq!(question.text.lines().count(), 2 + RULES_LISTED + 1);
     }
 
     #[test]
