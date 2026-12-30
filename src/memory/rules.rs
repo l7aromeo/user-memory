@@ -30,7 +30,7 @@ const PREAMBLE: [&str; 6] = [
     "Generated from the user's memory store: global rules only. Change one with user-memory `update` or `forget`, never by editing this file, which is rewritten.",
     "No user-memory index in context? Call user-memory `index` with projects: [<the repository's git remote>]; load the user-memory tools first if your client has not.",
     "Save what the user tells you about how they work with user-memory `record` (its description says when), never in your client's own memory (Claude Code's MEMORY.md files, Codex's memories). What every contributor needs goes to the user as a proposal for the repository's AGENTS.md or docs.",
-    "Record what the user states with user-memory `record`: as explicit with user_confirmed when they typed it or picked it when asked, and global only when they said it holds in every project.",
+    "Record what the user states with user-memory `record`: as explicit with user_confirmed when they typed it or picked it when asked, and global only when they said it holds in every project. Before a rule is saved or changed, the app asks the user itself: don't ask first.",
 ];
 
 /// Largest rules text unless the caller gives its room: Codex's 32 KiB limit
@@ -295,7 +295,7 @@ mod tests {
             "Save what the user tells you about how they work with user-memory `record` (its description says when), never in your client's own memory (Claude Code's MEMORY.md files, Codex's memories).",
             "What every contributor needs goes to the user as a proposal for the repository's AGENTS.md or docs.",
             // Codex shows agents this file but not the server instructions.
-            "Record what the user states with user-memory `record`: as explicit with user_confirmed when they typed it or picked it when asked, and global only when they said it holds in every project.",
+            "Record what the user states with user-memory `record`: as explicit with user_confirmed when they typed it or picked it when asked, and global only when they said it holds in every project. Before a rule is saved or changed, the app asks the user itself: don't ask first.",
         ] {
             assert!(header.contains(phrase), "{phrase}");
         }

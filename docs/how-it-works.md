@@ -90,10 +90,11 @@ conversation linked. For a repository the key comes from its git remote, so
 every clone shares its memories; [projects](projects.md) explains keys,
 folders without git and links.
 
-A global memory changes what agents do everywhere, so **an agent must ask
-you before it records one**, whatever it learned and however. If you say it
-holds only here, the agent records it for the project instead. Without your
-yes the server refuses it:
+A global memory changes what agents do everywhere, so **it needs your
+yes**, whatever the agent learned and however. For a rule, your agent's app
+[asks you](memory-model.md#asking-before-a-rule-changes); for anything else
+the agent asks. If you say it holds only here, the agent records it for the
+project instead. Without your yes the server refuses it:
 
 ``A global memory applies in every project: ask the user whether it does and pass user_confirmed, or record it with scope project.``
 

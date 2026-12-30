@@ -396,6 +396,11 @@ impl App {
             None => ahead == Some(Ahead::FormDecides),
         };
         let mut asks = can_ask || form_decides;
+        // Where the app shows no question, a refused call nobody vouched for
+        // is looked at once more: one about a rule says why. An import's
+        // refusal is its preview.
+        let explains = !asks && !vouched && !matches!(call, Call::Import);
+        let mut refused = None;
         // The app asked nobody about this call, so before the form does it
         // may not even store a note.
         let mut rehearse = form_decides && brought.is_none();
@@ -433,6 +438,17 @@ impl App {
             })
             .await;
             let question = match outcome {
+                Ok(Outcome::Reply(done))
+                    if explains && !rehearsal && done[call.flag()] == false =>
+                {
+                    refused = Some(done);
+                    rehearse = true;
+                    answer = None;
+                    continue;
+                }
+                Ok(Outcome::Reply(_)) | Err(_) if let Some(done) = refused.take() => {
+                    return reply(synced(Ok(done.to_string())).await);
+                }
                 // The store changed since the hook found a question.
                 Ok(Outcome::Reply(_)) if rehearsal => {
                     return call.not_done(CHANGED_MEANWHILE);
@@ -442,7 +458,11 @@ impl App {
                 Ok(Outcome::Ask(question)) => question,
             };
             if !can_ask {
-                return call.not_done(call.unanswered());
+                return call.not_done(if form_decides {
+                    call.unanswered()
+                } else {
+                    call.unshown()
+                });
             }
             if self.asks_by_reply() {
                 let ask = InputRequest::Elicitation(form(&question));
