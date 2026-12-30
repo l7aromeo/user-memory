@@ -1050,6 +1050,8 @@ async fn forward<R: Transport<RoleClient>>(
     // in `pending`, so a failed call leaves them be.
     let mut standing: Vec<(serde_json::Value, String)> = Vec::new();
     let mut to_stand_in = tokio::task::JoinSet::<Result<()>>::new();
+    // The server's questions the app has not answered.
+    let mut questions = crate::asking::Passed::default();
     let mut disconnected = false;
     let mut error = None;
     loop {
@@ -1057,8 +1059,12 @@ async fn forward<R: Transport<RoleClient>>(
         tokio::select! {
             message = Transport::<RoleServer>::receive(&mut local) => {
                 let Some(message) = message else { break; };
-                let message = with_local_day(with_folder_projects(message));
-                let value = serde_json::to_value(&message)?;
+                let mut message = with_local_day(with_folder_projects(message));
+                let mut value = serde_json::to_value(&message)?;
+                if let Some(marked) = questions.unread(&value) {
+                    message = serde_json::from_value(marked.clone())?;
+                    value = marked;
+                }
                 let method = value.get("method").and_then(|v| v.as_str()).unwrap_or("");
                 if method == "initialize" || method == "server/discover" {
                     initialize = Some(message.clone());
@@ -1211,6 +1217,7 @@ async fn forward<R: Transport<RoleClient>>(
                 reached = true;
                 held.clear();
                 let value = serde_json::to_value(&message)?;
+                questions.on(&value);
                 if let Some(named) = value.get("result").and_then(crate::setup::versions::server_version).and_then(serde_json::Value::as_str) {
                     server_version = Some(named.to_owned());
                 }

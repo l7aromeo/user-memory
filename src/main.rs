@@ -4,10 +4,12 @@
 #![deny(unsafe_code)]
 
 use anyhow::{Context, Result};
+use asking::Call;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use memory::Outcome;
 use rmcp::{
-    Peer, RoleServer, ServiceExt, handler::server::wrapper::Parameters, tool, tool_handler,
-    tool_router,
+    Peer, RoleServer, ServiceExt, handler::server::wrapper::Parameters, model::CallToolResponse,
+    tool, tool_handler, tool_router,
 };
 use serde_json::{Value, json};
 use std::{
@@ -16,6 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod asking;
 mod handover;
 mod memory;
 mod paths;
@@ -340,19 +343,19 @@ impl UserMemoryServer {
     async fn record(
         &self,
         Parameters(input): Parameters<memory::Record>,
-        peer: Peer<RoleServer>,
-    ) -> Reply {
+        app: asking::App,
+    ) -> CallToolResponse {
         let db = self.db.clone();
-        let client = self.caller(&peer);
+        let client = self.caller(app.peer());
         let zone = self.zone();
-        synced(
-            blocking(Some("stored"), move || {
-                memory::acting_as(&client, || {
-                    output(memory::record_in(&db, input, zone), "stored")
-                })
+        app.run(Call::Record, input.user_confirmed, move |consent| {
+            memory::acting_as(&client, || {
+                failing(
+                    memory::record_with(&db, input.clone(), zone, consent),
+                    "stored",
+                )
             })
-            .await,
-        )
+        })
         .await
     }
     #[tool(
@@ -446,19 +449,17 @@ impl UserMemoryServer {
     async fn import(
         &self,
         Parameters(input): Parameters<memory::ImportMemories>,
-        peer: Peer<RoleServer>,
-    ) -> Reply {
+        app: asking::App,
+    ) -> CallToolResponse {
         let db = self.db.clone();
-        let client = self.caller(&peer);
-        synced(
-            blocking(Some("applied"), move || {
-                memory::acting_as(&client, || match memory::import_named(&db, &input) {
-                    Ok(summary) => Ok(summary.to_string()),
-                    Err(err) => Err(json!({"error":err.to_string()}).to_string()),
-                })
+        let client = self.caller(app.peer());
+        let zone = self.zone();
+        app.run(Call::Import, input.user_confirmed, move |consent| {
+            memory::acting_as(&client, || {
+                memory::import_named_with(&db, &input, zone, consent)
+                    .map_err(|err| json!({"error":err.to_string()}).to_string())
             })
-            .await,
-        )
+        })
         .await
     }
     #[tool(
@@ -514,19 +515,23 @@ impl UserMemoryServer {
     async fn update(
         &self,
         Parameters(input): Parameters<memory::Update>,
-        peer: Peer<RoleServer>,
-    ) -> Reply {
+        app: asking::App,
+    ) -> CallToolResponse {
         let db = self.db.clone();
-        let client = self.caller(&peer);
+        let client = self.caller(app.peer());
         let zone = self.zone();
-        synced(
-            blocking(Some("updated"), move || {
-                memory::acting_as(&client, || {
-                    output(memory::update_in(&db, input, zone), "updated")
-                })
+        let call = match input.ended {
+            Some(_) => Call::End,
+            None => Call::Update,
+        };
+        app.run(call, input.user_confirmed, move |consent| {
+            memory::acting_as(&client, || {
+                failing(
+                    memory::update_with(&db, input.clone(), zone, consent),
+                    "updated",
+                )
             })
-            .await,
-        )
+        })
         .await
     }
     #[tool(
@@ -541,29 +546,30 @@ impl UserMemoryServer {
     async fn forget(
         &self,
         Parameters(input): Parameters<memory::Forget>,
-        peer: Peer<RoleServer>,
-    ) -> Reply {
+        app: asking::App,
+    ) -> CallToolResponse {
         let db = self.db.clone();
-        let client = self.caller(&peer);
+        let client = self.caller(app.peer());
+        let zone = self.zone();
         let on_server = self.store_on_server();
-        synced(
-            blocking(Some("deleted"), move || {
-                let forgot = memory::acting_as(&client, || memory::forget(&db, input));
-                // Its copy is where the store is: say so on a server.
-                let forgot = forgot.map(|mut reply| {
-                    if on_server && reply.get("backup").is_some() {
-                        let next = reply["next"].as_str().map(str::to_owned);
-                        reply["next"] = json!(match next {
-                            Some(next) => format!("{next}\n{}", memory::COPY_ON_SERVER),
-                            None => memory::COPY_ON_SERVER.to_owned(),
-                        });
-                    }
-                    reply
+        app.run(Call::Forget, input.user_confirmed, move |consent| {
+            let forgot = memory::acting_as(&client, || {
+                memory::forget_with(&db, input.clone(), zone, consent)
+            });
+            let mut outcome = failing(forgot, "deleted")?;
+            // Its copy is where the store is: say so on a server.
+            if let Outcome::Reply(reply) = &mut outcome
+                && on_server
+                && reply.get("backup").is_some()
+            {
+                let next = reply["next"].as_str().map(str::to_owned);
+                reply["next"] = json!(match next {
+                    Some(next) => format!("{next}\n{}", memory::COPY_ON_SERVER),
+                    None => memory::COPY_ON_SERVER.to_owned(),
                 });
-                output(forgot, "deleted")
-            })
-            .await,
-        )
+            }
+            Ok(outcome)
+        })
         .await
     }
 }
@@ -693,14 +699,14 @@ type Reply = Result<String, String>;
 /// write under way is rolled back as its transaction unwinds, but one that
 /// committed before the panic stays, so the reply says only that the call
 /// did not complete.
-fn guarded(flag: Option<&str>, work: impl FnOnce() -> Reply) -> Reply {
+fn guarded<T>(flag: Option<&str>, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
         .unwrap_or_else(|_| incomplete(flag))
 }
 
 /// The error reply for a call that did not complete, with the tool's usual
 /// success field, `flag`, as false.
-fn incomplete(flag: Option<&str>) -> Reply {
+fn incomplete<T>(flag: Option<&str>) -> Result<T, String> {
     let error = "user-memory failed while handling this call, which did not complete; run user-memory doctor";
     Err(match flag {
         Some(flag) => json!({flag: false, "error": error}),
@@ -717,10 +723,10 @@ fn incomplete(flag: Option<&str>) -> Reply {
 /// writes were done. The call's waits share one budget
 /// ([`memory::budget`]), counted from here, so a call queued for a
 /// blocking thread spends its own.
-async fn blocking(
+async fn blocking<T: Send + 'static>(
     flag: Option<&'static str>,
-    work: impl FnOnce() -> Reply + Send + 'static,
-) -> Reply {
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let deadline = std::time::Instant::now() + memory::budget::tool_call_budget();
     tokio::task::spawn_blocking(move || {
         memory::budget::until(Some(deadline), || guarded(flag, work))
@@ -738,10 +744,14 @@ async fn synced(result: Reply) -> Reply {
 }
 
 fn output(result: Result<Value>, flag: &str) -> Reply {
-    result
-        .map(|value| value.to_string())
-        .map_err(|err| json!({flag:false,"error":err.to_string()}).to_string())
+    failing(result, flag).map(|value| value.to_string())
 }
+
+/// `result`, with an error as the text of a tool's error reply.
+fn failing<T>(result: Result<T>, flag: &str) -> Result<T, String> {
+    result.map_err(|err| json!({flag:false,"error":err.to_string()}).to_string())
+}
+
 /// Whether a record typed on the command line carries the user's yes: the
 /// CLI is the user's own interface, so an explicit memory or a global one
 /// typed there is theirs. An observation or inference stays the agent's.
@@ -1544,7 +1554,8 @@ mod tests {
     fn a_panicking_tool_call_still_gets_an_error_reply() {
         // An Err reaches the client flagged with isError.
         let reply = |flag| -> Value {
-            serde_json::from_str(&guarded(flag, || panic!("a damaged read")).unwrap_err()).unwrap()
+            serde_json::from_str(&guarded::<String>(flag, || panic!("a damaged read")).unwrap_err())
+                .unwrap()
         };
         let write = reply(Some("stored"));
         assert_eq!(write["stored"], false, "{write}");
@@ -1557,14 +1568,15 @@ mod tests {
         );
         assert_eq!(reply(None), json!({"error": write["error"]}));
         assert_eq!(
-            guarded(Some("stored"), || Ok("fine".into())),
+            guarded::<String>(Some("stored"), || Ok("fine".into())),
             Ok("fine".into())
         );
     }
 
     // Every tool's store work runs through blocking, which guards it and
     // keeps it off the async workers: the store is used only inside it, on
-    // a copy of its path.
+    // a copy of its path. A tool that may ask the user hands its work to
+    // App::run, which runs it through blocking each time.
     #[test]
     fn every_tool_does_its_store_work_through_blocking() {
         // Split so this test's own text holds no tool attribute.
@@ -1580,19 +1592,28 @@ mod tests {
             UserMemoryServer::tool_router().list_all().len()
         );
         for tool in tools {
-            let body = tool
-                .split_once("-> Reply {")
-                .map(|(_, body)| body)
-                .unwrap_or_default();
+            let (body, through, work) = if let Some((_, body)) = tool.split_once("-> Reply {") {
+                (body, "blocking(", "move ||")
+            } else if let Some((_, body)) = tool.split_once("-> CallToolResponse {") {
+                (body, "app.run(", "move |consent|")
+            } else {
+                panic!("a tool with another kind of reply:{tool}");
+            };
             assert!(
-                body.contains("blocking(")
+                body.contains(through)
                     && !body.contains("guarded(")
                     && body.matches("self.db").count() == 1
                     && body.contains("let db = self.db.clone()")
-                    && body.contains("move ||"),
+                    && body.contains(work),
                 "a tool works on the store outside blocking:{tool}"
             );
         }
+        let asking = include_str!("asking.rs");
+        let (_, run) = asking
+            .split_once("blocking(Some(call.flag()), move || {")
+            .unwrap();
+        assert!(run.trim_start().starts_with("work("), "{run}");
+        assert_eq!(asking.matches(" work(").count(), 1);
     }
     use tempfile::tempdir;
 

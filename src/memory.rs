@@ -89,15 +89,17 @@ pub use stamps::{Position, Stamp, Stamps, StampsReply, UNNAMED_PRINT_FORMAT, par
 pub use titles::{Titles, parse_titles};
 pub use transfer::{
     ExportFile, ExportMemories, ImportMemories, ImportRequest, MAX_BYTES, OnConflict,
-    export_document, export_named, export_next, import_document, import_named, import_next,
+    export_document, export_named, export_next, import_document, import_named_with, import_next,
     write_export,
 };
 mod ends;
 pub use ends::{Pending, TAGS_PENDING, TAGS_WAIT, TagEnd, end_by_tags, pending_tags};
+pub use question::{Consent, Outcome, Question};
 pub(crate) use usage::{USE_REQUEST_BYTES, USES_PER_REQUEST};
 pub use usage::{Use, Uses, Written, stopped_holds, write_uses};
 pub use write::{
-    COPY_ON_SERVER, Forget, Record, Update, forget, record, record_in, update, update_in,
+    COPY_ON_SERVER, Forget, Record, Update, forget, forget_with, record, record_with, update,
+    update_with,
 };
 
 #[derive(
