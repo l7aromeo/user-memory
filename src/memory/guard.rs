@@ -7,7 +7,7 @@
 //! names are joined into one word ([`word`]).
 //!
 //! `tests/guards.rs` compiles this module from its own files, so it uses
-//! only std, dependencies and its own parts.
+//! only std, dependencies, its own parts and [`crate::memory::line`].
 
 mod find;
 mod kind;

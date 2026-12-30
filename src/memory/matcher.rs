@@ -21,6 +21,7 @@ use crate::memory::index::{
     stems::{Field, Stems, token},
     weights::{ANCHOR_WEIGHT, rarity, weight},
 };
+use crate::memory::line::{self, Document, Token};
 use crate::memory::target::{self, Base, Keyed, Pattern, StepPath, StepUse};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
@@ -350,14 +351,14 @@ impl Terms {
     }
 }
 
-/// The segments of a command line: the commands of a chain, pipe or
-/// subshell, split at `&&`, `||`, `;`, `|`, `&`, parentheses, backticks
-/// and line ends outside quotes, each as its words without quotes, and
-/// apart from them the files its redirections name: the file `<` reads,
-/// and the one `>`, `>>`, `>|`, `&>` or `<>` writes. A
+/// The segments of a command line ([`line::read`]): the commands of a chain,
+/// pipe or subshell, and what they substitute, each as its words without
+/// quotes, and apart from them the files its redirections name: the file `<`
+/// reads, and the one `>`, `>>`, `>|`, `&>` or `<>` writes. A
 /// here-document's body is text the command reads, like quoted text, so
 /// it adds no segment, unless a shell reads it as its script
-/// ([`reads_script`]): then its commands are segments too.
+/// ([`reads_script`]): then its commands are segments too. What a body
+/// substitutes runs either way.
 fn segments(line: &str) -> Vec<Segment> {
     lex(line)
         .into_iter()
@@ -416,261 +417,106 @@ struct Segment {
     depth: usize,
 }
 
-/// Where each word of a command line is in it, split as [`segments`]
-/// splits the line: from the first character the word keeps to the end of
-/// its last, so a word's start is past any quote that opens it.
+/// Where each word of a command line is in it, in the line's order: from the
+/// first character the word keeps to the end of its last, so a word's start
+/// is past any quote that opens it. A word is in more than one place when a
+/// substitution stands in it (`a/$(b)/c`), whose own words have theirs.
 pub(crate) fn word_spans(line: &str) -> impl Iterator<Item = Range<usize>> {
-    lex(line)
-        .into_iter()
-        .flat_map(|(_, words)| words)
-        .map(|word| word.span)
+    let words = lex(line).into_iter().flat_map(|(_, words)| words);
+    let mut spans: Vec<Range<usize>> = words.flat_map(|word| word.pieces).collect();
+    spans.sort_unstable_by_key(|span| span.start);
+    spans.into_iter()
 }
 
-/// A word of a command line, as [`segments`] gives it, where it is, and
-/// whether it is the file a redirection names.
+/// A word of a command line, as [`segments`] gives it, where it is
+/// ([`line::Word::pieces`]), and whether it is the file a redirection names.
 struct Word {
     text: String,
-    span: Range<usize>,
+    pieces: Vec<Range<usize>>,
     redirected: bool,
 }
 
-impl Word {
-    fn new() -> Self {
-        Self {
-            text: String::new(),
-            span: 0..0,
-            redirected: false,
-        }
-    }
-}
-
-/// A here-document a command line opens (`<<EOF`, `<<'EOF'`, `<<-EOF`):
-/// the segment whose input it is, by its place among the segments
-/// [`lex_line`] gives, and where its body is in the line.
-struct HereDocument {
-    segment: usize,
-    body: Range<usize>,
-}
-
-/// The words of a command line in their segments, each with its subshell
-/// depth, for [`segments`] and [`word_spans`], with the commands of a
-/// here-document a shell runs after the segment it feeds, a level deeper.
+/// The words of a command line in its segments, each with its subshell
+/// depth, for [`segments`] and [`word_spans`]. The commands a segment
+/// substitutes, and those of a here-document a shell runs, come right after
+/// it, a level deeper.
 fn lex(line: &str) -> Vec<(usize, Vec<Word>)> {
-    let (segments, documents) = lex_line(line);
-    let mut lexed = Vec::with_capacity(segments.len());
-    for (at, (depth, words)) in segments.into_iter().enumerate() {
-        // A command reads the last here-document it is given.
-        let script = documents
-            .iter()
-            .rev()
-            .find(|document| document.segment == at)
-            .filter(|_| reads_script(&words))
-            .map(|document| document.body.clone());
-        lexed.push((depth, words));
-        if let Some(body) = script {
-            for (inner, mut words) in lex(&line[body.clone()]) {
-                for word in &mut words {
-                    word.span = word.span.start + body.start..word.span.end + body.start;
-                }
-                lexed.push((depth + 1 + inner, words));
-            }
-        }
-    }
-    lexed.retain(|(_, words)| !words.is_empty());
+    let mut lexed = Vec::new();
+    lex_tokens(line, line::read(line), 0, &mut lexed);
     lexed
 }
 
-/// The words of a command line in their segments, each with its subshell
-/// depth, empty ones kept so a [`HereDocument`] can name its segment, and
-/// the here-documents the line opens. A body starts at the end of the line that opens it and runs to
-/// the line that is its delimiter alone, or to the end of the command
-/// when none is, as a shell reads it. `<<` in quotes or in arithmetic
-/// (`$((1 << 2))`) opens none, nor does a here-string (`<<<`), whose word
-/// is read as any word. A redirection outside quotes and a `[[ … ]]`
-/// test marks the word after it as the file it names, and its
-/// number (`2>`) is no word.
-fn lex_line(line: &str) -> (Vec<(usize, Vec<Word>)>, Vec<HereDocument>) {
-    let mut segments = Vec::new();
-    let mut documents = Vec::new();
-    // Here-documents opened since the last line end: each one's segment,
-    // its delimiter, and whether its lines drop their leading tabs (`<<-`).
-    let mut opened: Vec<(usize, String, bool)> = Vec::new();
-    // How many parentheses deep in arithmetic (`((…))`) the line is.
-    let mut arithmetic = 0usize;
-    // How many subshells deep the line is, and whether in backticks.
-    let mut depth = 0usize;
-    let mut backtick = false;
-    // Where the line goes on past the bodies just read.
-    let mut resume = 0;
+/// [`lex`] of the `tokens` read from `line`, `depth` subshells deep.
+fn lex_tokens(
+    line: &str,
+    tokens: Vec<Token>,
+    mut depth: usize,
+    lexed: &mut Vec<(usize, Vec<Word>)>,
+) {
     let mut words: Vec<Word> = Vec::new();
-    let mut word = Word::new();
-    let mut quote: Option<char> = None;
-    // Whether the next word is the file of a redirection.
-    let mut redirect = false;
-    let mut chars = line.char_indices().peekable();
-    let end_word = |word: &mut Word, words: &mut Vec<Word>, redirect: &mut bool| {
-        if !word.text.is_empty() {
-            word.redirected = std::mem::take(redirect);
-            words.push(std::mem::replace(word, Word::new()));
-        }
-    };
-    let push = |word: &mut Word, at: usize, c: char| {
-        if word.text.is_empty() {
-            word.span.start = at;
-        }
-        word.text.push(c);
-        word.span.end = at + c.len_utf8();
-    };
-    while let Some((at, c)) = chars.next() {
-        if at < resume {
-            continue;
-        }
-        let next = chars.peek().map(|&(_, next)| next);
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), c) => push(&mut word, at, c),
-            (None, '\'' | '"') => quote = Some(c),
-            // `&>` sends both outputs to its file: the `&` is no word.
-            (None, '&') if next == Some('>') && word.text.is_empty() => {
-                push(&mut word, at, c);
-            }
-            (None, '<') if next == Some('<') && arithmetic == 0 => {
-                chars.next();
-                if chars.next_if(|&(_, c)| c == '<').is_some() {
-                    for (i, c) in "<<<".char_indices() {
-                        push(&mut word, at + i, c);
-                    }
-                    continue;
-                }
-                end_word(&mut word, &mut words, &mut redirect);
-                let tabs = chars.next_if(|&(_, c)| c == '-').is_some();
-                while chars.next_if(|&(_, c)| c == ' ' || c == '\t').is_some() {}
-                let delimiter = here_delimiter(&mut chars);
-                if !delimiter.is_empty() {
-                    opened.push((segments.len(), delimiter, tabs));
+    // What runs a level deeper than the segment being read.
+    let mut inner = Vec::new();
+    // A command reads the last here-document it is given.
+    let mut document: Option<Document> = None;
+    // The redirection the next word is the file of.
+    let mut redirection: Option<&'static str> = None;
+    // The end of the line ends its last segment.
+    let end = std::iter::once(Token::Operator("\n"));
+    for token in tokens.into_iter().chain(end) {
+        match token {
+            Token::Word(word) => {
+                let redirection = redirection.take();
+                let is_number = |operator| line::copies_output(operator, &word.text);
+                // Quotes around nothing and the output `2>&1` copies name
+                // nothing.
+                let named = !word.text.is_empty() && !redirection.is_some_and(is_number);
+                if named {
+                    words.push(Word {
+                        text: word.text,
+                        pieces: word.pieces,
+                        redirected: redirection.is_some(),
+                    });
                 }
             }
-            (None, '>' | '<') if !(c == '<' && next == Some('<')) && !in_test(&words) => {
-                // A descriptor's number or `&` before it is no word; any
-                // other word before it is one (`echo a>b`).
-                if word.text == "&" || word.text.chars().all(|c| c.is_ascii_digit()) {
-                    word = Word::new();
-                } else {
-                    end_word(&mut word, &mut words, &mut redirect);
-                }
-                // `>>`, `>|` and `<>` are one operator.
-                chars.next_if(|&(_, n)| n == '>' || (c == '>' && n == '|'));
-                // `>&2` and `2>&1` copy a descriptor: the word after the `&`
-                // is a number, which names no file, and `>&file` names one.
-                chars.next_if(|&(_, n)| n == '&');
-                redirect = true;
-            }
-            (None, '(' | ')' | '`') => {
-                // Whether it opens a subshell or closes one; neither in
-                // arithmetic.
-                let mut opens = None;
-                if c == '(' && (arithmetic > 0 || next == Some('(')) {
-                    arithmetic += 1;
-                } else if c == ')' && arithmetic > 0 {
-                    arithmetic -= 1;
-                } else if c == '`' {
-                    backtick = !backtick;
-                    opens = Some(backtick);
-                } else {
-                    opens = Some(c == '(');
-                }
-                // `$(` opens a command substitution: the `$` is no word.
-                if word.text.ends_with('$') {
-                    word.text.pop();
-                    word.span.end -= '$'.len_utf8();
-                }
-                end_word(&mut word, &mut words, &mut redirect);
-                redirect = false;
-                segments.push((depth, std::mem::take(&mut words)));
-                match opens {
-                    Some(true) => depth += 1,
-                    Some(false) => depth = depth.saturating_sub(1),
-                    None => {}
+            Token::Substitution(tokens) => lex_tokens(line, tokens, depth + 1, &mut inner),
+            Token::Document(read) => {
+                if let Some(unread) = document.replace(read) {
+                    lex_tokens(line, unread.substitutions, depth, &mut inner);
                 }
             }
-            (None, '&' | '|') => {
-                // `&&`, `||`, a pipe, or a command sent to the background.
-                if next == Some(c) {
-                    chars.next();
-                }
-                end_word(&mut word, &mut words, &mut redirect);
-                redirect = false;
-                segments.push((depth, std::mem::take(&mut words)));
+            // The word after `<<<` is text the command reads.
+            Token::Operator("<<<") => redirection = None,
+            Token::Operator(operator) if line::is_redirection(operator) => {
+                redirection = Some(operator);
             }
-            (None, ';' | '\n') => {
-                end_word(&mut word, &mut words, &mut redirect);
-                redirect = false;
-                segments.push((depth, std::mem::take(&mut words)));
-                if c == '\n' {
-                    resume = at + c.len_utf8();
-                    for (segment, delimiter, tabs) in opened.drain(..) {
-                        let (body, after) = here_body(line, resume, &delimiter, tabs);
-                        documents.push(HereDocument { segment, body });
-                        resume = after;
+            Token::Operator(operator) => {
+                redirection = None;
+                let words = std::mem::take(&mut words);
+                if let Some(document) = document.take() {
+                    if reads_script(&words) {
+                        let body = document.body;
+                        for (within, mut words) in lex(&line[body.clone()]) {
+                            for piece in words.iter_mut().flat_map(|word| &mut word.pieces) {
+                                *piece = piece.start + body.start..piece.end + body.start;
+                            }
+                            inner.push((depth + 1 + within, words));
+                        }
+                    } else {
+                        lex_tokens(line, document.substitutions, depth, &mut inner);
                     }
                 }
+                if !words.is_empty() {
+                    lexed.push((depth, words));
+                }
+                lexed.append(&mut inner);
+                match operator {
+                    "(" => depth += 1,
+                    ")" => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
             }
-            (None, c) if c.is_whitespace() => end_word(&mut word, &mut words, &mut redirect),
-            (None, c) => push(&mut word, at, c),
         }
     }
-    end_word(&mut word, &mut words, &mut redirect);
-    segments.push((depth, words));
-    (segments, documents)
-}
-
-/// Whether a segment's words so far open a `[[ … ]]` test, where `<` and
-/// `>` compare strings.
-fn in_test(words: &[Word]) -> bool {
-    words.first().is_some_and(|word| word.text == "[[")
-        && !words.iter().any(|word| word.text == "]]")
-}
-
-/// The delimiter word after `<<`, without its quotes and backslashes
-/// (`'EOF'`, `"EOF"` and `\EOF` are `EOF`), up to a space or an operator
-/// outside quotes.
-fn here_delimiter(chars: &mut std::iter::Peekable<std::str::CharIndices<'_>>) -> String {
-    let mut delimiter = String::new();
-    let mut quote: Option<char> = None;
-    while let Some(&(_, c)) = chars.peek() {
-        match (quote, c) {
-            (Some(q), c) if c == q => quote = None,
-            (Some(_), c) => delimiter.push(c),
-            (None, '\'' | '"') => quote = Some(c),
-            (None, '\\') => {}
-            (None, c) if c.is_whitespace() || ";&|()<>`".contains(c) => break,
-            (None, c) => delimiter.push(c),
-        }
-        chars.next();
-    }
-    delimiter
-}
-
-/// A here-document's body in `line`, from `start` to the line that is
-/// `delimiter` alone (after its leading tabs when `tabs`, and a Windows
-/// line end), and where the line goes on after that one; to the end of
-/// `line` when no line is.
-fn here_body(line: &str, start: usize, delimiter: &str, tabs: bool) -> (Range<usize>, usize) {
-    let mut at = start;
-    while at < line.len() {
-        let end = line[at..].find('\n').map_or(line.len(), |n| at + n);
-        let text = line[at..end].strip_suffix('\r').unwrap_or(&line[at..end]);
-        let text = if tabs {
-            text.trim_start_matches('\t')
-        } else {
-            text
-        };
-        if text == delimiter {
-            return (start..at, (end + 1).min(line.len()));
-        }
-        at = end + 1;
-    }
-    (start..line.len(), line.len())
 }
 
 /// Whether a command's here-document is the script it runs: a shell
@@ -3223,12 +3069,16 @@ mod tests {
             ),
             (
                 "echo $(cat VERSION) `git rev-parse HEAD`",
-                at(&[(0, "echo"), (1, "cat VERSION"), (1, "git rev-parse HEAD")]),
+                at(&[
+                    (0, "echo $ $"),
+                    (1, "cat VERSION"),
+                    (1, "git rev-parse HEAD"),
+                ]),
             ),
             // Arithmetic is no subshell.
             (
                 "echo $((1 + 2)) && cd x",
-                at(&[(0, "echo"), (0, "1 + 2"), (0, "cd x")]),
+                at(&[(0, "echo $((1 + 2))"), (0, "cd x")]),
             ),
             // A shell reading a here-document runs its commands a level
             // deeper, right after the command it feeds.
@@ -3237,6 +3087,23 @@ mod tests {
                 at(&[(0, "bash"), (1, "cd sub"), (1, "make"), (0, "ls")]),
             ),
             ("(a)) b", at(&[(1, "a"), (0, "b")])),
+            // A command stays whole around what it substitutes, in quotes
+            // and in a here-document too.
+            (
+                "git -C $(pwd) push && cat \"$(a)/b\" <<E\n$(c)\nE",
+                at(&[
+                    (0, "git -C $ push"),
+                    (1, "pwd"),
+                    (0, "cat $(a)/b"),
+                    (1, "a"),
+                    (1, "c"),
+                ]),
+            ),
+            // A comment runs nothing, and an escaped operator parts nothing.
+            (
+                "grep a\\|b c # cat d\nls",
+                at(&[(0, "grep a|b c"), (0, "ls")]),
+            ),
         ] {
             assert_eq!(depths(line), want, "{line}");
         }
@@ -3262,6 +3129,24 @@ mod tests {
                 names: vec!["src".to_owned(), "a.rs".to_owned()]
             }]
         );
+    }
+
+    /// Where a line's words are, in order and none inside another, so a line
+    /// can be rewritten word by word.
+    #[test]
+    fn a_word_is_in_a_piece_around_each_substitution() {
+        for (line, want) in [
+            ("a \"b c\" > d", &["a", "b c", "d"][..]),
+            (
+                "a/$(b /c)/d \"/e $(f /g) h\"",
+                &["a/", "b", "/c", "/d", "/e ", "f", "/g", " h"],
+            ),
+            ("sh <<E\na /b\nE\nc", &["sh", "a", "/b", "c"]),
+            ("a <<E $((1 + $(b)))\n$(c /d)\nE", &["a", "b", "c", "/d"]),
+        ] {
+            let words: Vec<&str> = word_spans(line).map(|span| &line[span]).collect();
+            assert_eq!(words, want, "{line}");
+        }
     }
 
     /// A shell test names no program, and a file only where it checks one

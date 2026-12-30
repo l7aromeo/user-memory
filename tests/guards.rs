@@ -17,6 +17,7 @@
 #[path = "../src/memory"]
 mod memory {
     pub mod guard;
+    pub mod line;
 }
 
 use memory::guard::{self, Entry, Given, Kind, Reading, Settled, Step};

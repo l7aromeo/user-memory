@@ -93,6 +93,21 @@ fn a_line_reads_as_the_commands_it_runs() {
         ("git `\n push `\r\n -f \\\r\n a", &["git·push·-f·a"]),
         ("a `b\n`\nc", &["b", "a·$", "c"]),
         ("a \"b`n\"; c", &["a·b`n", "c"]),
+        // A folder Windows shares keeps both of its backslashes.
+        (r#"a \\b\c "\\b-1\c d" \\b"#, &[r"a·\\b\c·\\b-1\c d·\b"]),
+        // In a test `<` and `>` compare.
+        (
+            "if [[ a > b && c < d ]]; then e > f; fi",
+            &["[[·a·>·b", "c·<·d·]]", "e·>·[f]", "edit·f", "fi"],
+        ),
+        ("a [[ > b", &["a·[[·>·[b]", "edit·b"]),
+        // Arithmetic runs only what it substitutes; `((` may open two
+        // subshells.
+        (
+            "a $(( $(b < c) + 1 )) (( d > 2 ))",
+            &["b·<·[c]", "read·c", "a·$(( $(b < c) + 1 ))·(( d > 2 ))"],
+        ),
+        ("((a) ; (b))", &["a", "b"]),
         // A backslash keeps only what a shell would act on.
         (
             r"rm .\notes.txt C:\Users\me\",
@@ -118,7 +133,7 @@ fn a_line_reads_as_the_commands_it_runs() {
             "a <<A <<B | c\n1\nA\n2\nB\nd",
             &["a·{1\n}·{2\n}", "| c", "d"],
         ),
-        ("a <<E\n$(b) \\`c\\`\nE", &["a·{$(b) \\`c\\`\n}", "b"]),
+        ("a <<E\n$(b) \\`c\\`\nE", &["b", "a·{$(b) \\`c\\`\n}"]),
         ("a <<'E'\n$(b)\nE", &["a·{$(b)\n}"]),
         ("a <<E", &["a"]),
         ("tee a <<-E\n\trm b\n\tE", &["tee·a·{\trm b\n}"]),
