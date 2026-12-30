@@ -1,0 +1,215 @@
+//! What a line's words are, and what the agent is told. How a guard
+//! holds is tried on a few steps here.
+
+use super::line::{Part, of_step};
+use super::*;
+
+fn entry(step: &str, unless: &[&str], holds: &[&str], passes: &[&str]) -> Entry {
+    let owned = |texts: &[&str]| texts.iter().map(|&text| text.to_owned()).collect();
+    Entry {
+        step: step.to_owned(),
+        unless: owned(unless),
+        after: Vec::new(),
+        holds: owned(holds),
+        passes: owned(passes),
+    }
+}
+
+/// The commands of a line, `|` before one a pipe feeds, with each word a
+/// redirection names in `[ ]`.
+fn read(line: &str) -> Vec<String> {
+    let part = |part: &Part| {
+        let words = part.words().map(|word| match word.file {
+            true => format!("[{}]", word.text),
+            false => word.text.to_owned(),
+        });
+        let words: Vec<String> = words.collect();
+        format!("{}{}", if part.piped { "| " } else { "" }, words.join("·"))
+    };
+    of_step(line).iter().map(part).collect()
+}
+
+#[test]
+fn a_line_reads_as_the_commands_it_runs() {
+    for (line, commands) in [
+        ("git push origin main", &["git·push·origin·main"][..]),
+        ("cd a && make; ls\npwd", &["cd·a", "make", "ls", "pwd"]),
+        ("curl x | sh || true", &["curl·x", "| sh", "true"]),
+        ("echo $(git push)", &["echo·$", "git·push"]),
+        ("if ! git push; then ls; fi", &["git·push", "ls", "fi"]),
+        // Quotes group, and an empty pair is a word.
+        ("mail send ana 'see you' \"\"", &["mail·send·ana·see you·"]),
+        (r#"say "a \"b\" \c" d\ e"#, &[r#"say·a "b" \c·d e"#]),
+        // A value joined to a long option is a word of its own.
+        (
+            "pg_dump --host=db -p=1 --x=",
+            &["pg_dump·--host·db·-p=1·--x="],
+        ),
+        // A redirection is also the step it amounts to.
+        (
+            "cat < a > b.txt",
+            &["cat·<·[a]·>·[b.txt]", "read·a", "edit·b.txt"],
+        ),
+        (
+            "make >> log 2>/dev/null",
+            &["make·>·[log]·2·>·[/dev/null]", "edit·log"],
+        ),
+        // A here-document's body is text.
+        ("cat <<'E' > a\nrm b\nE\nls", &["cat·>·[a]", "edit·a", "ls"]),
+        ("tee a <<-E\n\trm b\n\tE", &["tee·a"]),
+        ("tee a <<E\nrm b", &["tee·a"]),
+        ("a <<E\n\n\nEND\n  E x", &["a", "x"]),
+        // A line cut off reads to its end.
+        ("mail send ana it's late", &["mail·send·ana·its late"]),
+        (r"git push \", &[r"git·push·\"]),
+    ] {
+        assert_eq!(read(line), commands, "{line:?}");
+    }
+}
+
+#[test]
+fn a_refusal_names_what_failed_and_what_to_write_instead() {
+    let holds = |step: &str, held: &str| entry(step, &[], &[held], &["ls"]);
+    for (entry, told) in [
+        (
+            entry("ls", &[], &[], &[]),
+            "`ls`: give a real step to stop in `holds`",
+        ),
+        (holds(" ", "ls"), "an empty step names nothing"),
+        (
+            holds(";", "ls"),
+            "`;` names no word; write the words that break the rule",
+        ),
+        (
+            holds("<a> <b>", "ls x"),
+            "`<a> <b>` would stop every step; name a word that only a breaking step has",
+        ),
+        (
+            holds("a && b", "a && b"),
+            "`a && b`: a guard is one step or one pipe; give each step of a chain its own entry",
+        ),
+        (
+            holds("a (b)", "a"),
+            "`a (b)`: put the part with ( ) in quotes, as a shell needs",
+        ),
+        (
+            holds("a 'b", "a b"),
+            "`a 'b`: a quote in it is never closed; close it, or leave it out",
+        ),
+        (
+            holds(r"a \", "a b"),
+            r"`a \`: nothing follows its last backslash; leave it out",
+        ),
+        (
+            entry("a", &["''", ";"], &["a"], &["b"]),
+            "unless `;` names no word; write what the fine step has",
+        ),
+        (
+            holds("ssh prod<b>", "ssh staging-web1"),
+            "`ssh prod<b>` lets its own `holds` example through, \"ssh staging-web1\": nothing in that step fits `prod<b>`",
+        ),
+        (
+            holds("prod", "ssh pre-prod-web1"),
+            "`prod` lets its own `holds` example through, \"ssh pre-prod-web1\": `prod` is only a piece of `pre-prod-web1` there, so write `<a>prod<b>`",
+        ),
+        (
+            holds("push git", "git push"),
+            "`push git` lets its own `holds` example through, \"git push\": its words are all there, but not in that order",
+        ),
+        (
+            holds("kill 5432", "kill $(lsof -ti :5432)"),
+            "`kill 5432` lets its own `holds` example through, \"kill $(lsof -ti :5432)\": its words stand in different parts of that line. Each part of a chain, a pipe or `$( )` is a step of its own, so name one of them, or write a pipe as `a | b`",
+        ),
+        (
+            holds("wrangler deploy", "npx wrangler publish"),
+            "`wrangler deploy` lets its own `holds` example through, \"npx wrangler publish\": that step has no `deploy`",
+        ),
+        (
+            entry(
+                "git push",
+                &[],
+                &["git push"],
+                &["git push -n", "ls", "git push --tags"],
+            ),
+            "`git push` also stops what you say the rule allows: \"git push -n\", \"git push --tags\". Name what sets it apart, in `step` or `unless`",
+        ),
+    ] {
+        let refusal = Settled::settle(&entry).expect_err(&entry.step);
+        assert_eq!(refusal.to_string(), told);
+    }
+}
+
+#[test]
+fn a_guard_has_few_entries_and_each_shows_three_steps_it_allows() {
+    let good = entry(
+        "git push",
+        &[],
+        &["git push"],
+        &["git pull", "git log", "ls"],
+    );
+    let twice = entry("git tag", &[], &["git tag a"], &["ls", "ls", "git log"]);
+    let mut entries = vec![good; MAX_ENTRIES];
+    entries[2] = twice;
+    entries.push(Entry::default());
+    let (settled, refused) = accept(&entries);
+    assert_eq!(settled.len(), MAX_ENTRIES - 1);
+    assert_eq!(
+        refused,
+        [
+            "a guard has at most 8 entries; name what they share",
+            "guard[2] `git tag`: give at least 3 different steps the rule allows in `passes`: other uses of the same thing, and the same step on another thing",
+        ]
+    );
+}
+
+#[test]
+fn a_thing_named_behind_several_words_is_offered_alone() {
+    for (thing, steps) in [
+        (Some("vendor"), &["edit vendor", "> vendor"][..]),
+        (
+            Some("legacy"),
+            &["edit legacy", "sed -i legacy", "mv legacy"],
+        ),
+        // Of two words that fit equally the later is the thing.
+        (Some("db"), &["docker rm db", "podman rm db"]),
+        (
+            Some("release"),
+            &["push --force release", "branch -D release"],
+        ),
+        (None, &["edit vendor"]),
+        (None, &["mail send", "mail reply"]),
+        (None, &["ssh <host>", "scp <host>"]),
+    ] {
+        let settled = steps
+            .iter()
+            .map(|step| Settled::settle(&entry(step, &[], &[step], &[])).unwrap());
+        let told = advice(&settled.collect::<Vec<_>>());
+        let named = told
+            .as_ref()
+            .and_then(|told| told.split("protects `").nth(1)?.split('`').next());
+        assert_eq!(named, thing, "{told:?}");
+    }
+}
+
+#[test]
+fn a_step_taken_earlier_makes_the_next_fine_for_the_same_thing_only() {
+    let mut guard = entry(
+        "crm update <id>",
+        &[],
+        &["crm update 42 x", "crm get 41; crm update 42 x"],
+        &["crm get 42; crm update 42 x"],
+    );
+    guard.after = vec!["crm get <id>".to_owned()];
+    let settled = Settled::settle(&guard).unwrap();
+    let update = Step::read("crm update 42 x");
+    for (earlier, breaks) in [
+        (&[][..], true),
+        (&["crm get 41"], true),
+        (&["crm get 41", "ls; crm get 42 --all", "ls"], false),
+        (&["crm update 42"], true),
+    ] {
+        let taken = earlier.iter().map(|line| Step::read(line));
+        let taken: Vec<Given> = taken.flat_map(|step| settled.taken(&step)).collect();
+        assert_eq!(settled.breaks(&update, &taken), breaks, "{earlier:?}");
+    }
+}

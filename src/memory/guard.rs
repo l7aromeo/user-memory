@@ -1,0 +1,273 @@
+//! A memory's guard (#371): the words that show a step breaks the rule.
+//!
+//! The agent that hears a rule writes its guard, and here it is read, tried
+//! on its own examples and compared with steps. Nothing here names a
+//! program, a tool or a sample: whatever is specific comes from the user's
+//! own memories. What is known is the shell's grammar ([`line`]) and how
+//! names are joined into one word ([`word`]).
+//!
+//! It uses only std, serde and its own parts, so a test can compile it from
+//! its own files.
+
+mod find;
+mod line;
+mod refuse;
+#[cfg(test)]
+mod tests;
+mod word;
+
+pub(crate) use find::Reading;
+pub(crate) use refuse::{Refusal, advice};
+pub(crate) use word::{Edge, Given};
+
+use line::{Part, Word};
+use serde::Deserialize;
+use word::Wanted;
+
+/// The most entries one guard has. A rule that needs more lists the tools
+/// around one thing, which one entry names better.
+pub(crate) const MAX_ENTRIES: usize = 8;
+
+/// The fewest different steps an entry says the rule allows. With one, a
+/// rule about the speaker's volume was guarded with `set_volume` alone,
+/// which stopped the television too.
+pub(crate) const MIN_PASSES: usize = 3;
+
+/// One entry of a guard, as the agent writes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub(crate) struct Entry {
+    /// The words that break the rule, in their order.
+    pub(crate) step: String,
+    /// Words that make such a step fine; any one of them does.
+    #[serde(default)]
+    pub(crate) unless: Vec<String>,
+    /// Steps that make it fine once taken earlier.
+    #[serde(default)]
+    pub(crate) after: Vec<String>,
+    /// Real steps to stop.
+    #[serde(default)]
+    pub(crate) holds: Vec<String>,
+    /// Real steps to let through.
+    #[serde(default)]
+    pub(crate) passes: Vec<String>,
+}
+
+/// A step an agent takes, as words.
+#[derive(Clone, Debug)]
+pub(crate) struct Step {
+    pub(crate) parts: Vec<Part>,
+}
+
+impl Step {
+    pub(crate) fn read(line: &str) -> Self {
+        Self {
+            parts: line::of_step(line),
+        }
+    }
+}
+
+/// An entry's words, read once for all steps.
+#[derive(Clone, Debug)]
+struct Words {
+    /// The words of each part of its pipe.
+    step: Vec<Vec<Wanted>>,
+    unless: Vec<Vec<Wanted>>,
+    after: Vec<Vec<Wanted>>,
+}
+
+impl Words {
+    fn read(entry: &Entry, star: bool) -> Result<Self, Refusal> {
+        let step = refuse::step_words(&entry.step, star)?;
+        let unless = entry.unless.iter();
+        let unless = unless.map(|text| refuse::unless_words(text, star));
+        // A star in a step taken earlier took every file, so it stands for
+        // itself there.
+        let after = entry.after.iter().map(|text| {
+            let parts = refuse::step_words(text, false)?;
+            Ok(parts.into_iter().next().unwrap_or_default())
+        });
+        Ok(Self {
+            step,
+            unless: unless.collect::<Result<_, _>>()?,
+            after: after.collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+/// An entry read as its examples need it.
+#[derive(Clone, Debug)]
+pub(crate) struct Settled {
+    pub(crate) entry: Entry,
+    pub(crate) reading: Reading,
+    words: Words,
+}
+
+impl Settled {
+    /// The entry in the first reading that gets every example right, or why
+    /// none does.
+    pub(crate) fn settle(entry: &Entry) -> Result<Self, Refusal> {
+        if entry.holds.is_empty() {
+            return Err(refuse::no_break(entry));
+        }
+        let chains =
+            |steps: &[String]| -> Vec<Step> { steps.iter().map(|step| Step::read(step)).collect() };
+        let (holds, passes) = (chains(&entry.holds), chains(&entry.passes));
+        let mut closest: Option<Vec<usize>> = None;
+        let mut fewest: Option<Vec<usize>> = None;
+        for reading in Reading::all(entry)? {
+            let settled = Self::read(entry, reading)?;
+            let wrong = |steps: &[Step], held: bool| -> Vec<usize> {
+                let steps = steps.iter().enumerate();
+                steps
+                    .filter(|(_, step)| settled.breaks(step, &[]) == held)
+                    .map(|(at, _)| at)
+                    .collect()
+            };
+            let missed = wrong(&holds, false);
+            let (wrong, least) = if missed.is_empty() {
+                (wrong(&passes, true), &mut fewest)
+            } else {
+                (missed, &mut closest)
+            };
+            if wrong.is_empty() {
+                return Ok(settled);
+            }
+            if least.as_ref().is_none_or(|least| wrong.len() < least.len()) {
+                *least = Some(wrong);
+            }
+        }
+        Err(match (fewest, closest) {
+            (Some(stopped), _) => refuse::stops_allowed(entry, &stopped),
+            (None, missed) => {
+                let first = missed.and_then(|missed| missed.first().copied());
+                refuse::misses(entry, first.unwrap_or_default())
+            }
+        })
+    }
+
+    /// The entry in one reading, whatever its examples say.
+    pub(crate) fn read(entry: &Entry, reading: Reading) -> Result<Self, Refusal> {
+        Ok(Self {
+            entry: entry.clone(),
+            reading,
+            words: Words::read(entry, reading.star)?,
+        })
+    }
+
+    /// Whether `step` breaks the rule, given what the placeholders of
+    /// `after` stood for in the steps taken earlier ([`Self::taken`]).
+    pub(crate) fn breaks(&self, step: &Step, earlier: &[Given]) -> bool {
+        let wanted = &self.words.step;
+        step.parts
+            .windows(wanted.len())
+            .enumerate()
+            .any(|(at, span)| {
+                if span[1..].iter().any(|part| !part.piped) {
+                    return false;
+                }
+                let mut given = Given::default();
+                for (wanted, part) in wanted.iter().zip(span) {
+                    let words: Vec<Word> = part.words().collect();
+                    match find::fits(wanted, &words, self.reading) {
+                        Some(found) => given.add(&found),
+                        None => return false,
+                    }
+                }
+                !self.cleared(span)
+                    && !earlier.iter().any(|taken| taken.agrees(&given))
+                    && !self
+                        .taken_in(&step.parts[..at])
+                        .any(|taken| taken.agrees(&given))
+            })
+    }
+
+    /// What `step` gives the placeholders of each `after` it takes: kept
+    /// for the steps that follow it.
+    pub(crate) fn taken(&self, step: &Step) -> Vec<Given> {
+        self.taken_in(&step.parts).collect()
+    }
+
+    fn taken_in(&self, parts: &[Part]) -> impl Iterator<Item = Given> {
+        let after = self.words.after.iter();
+        after.flat_map(move |after| {
+            parts.iter().filter_map(move |part| {
+                let words: Vec<Word> = part.words().collect();
+                find::fits(after, &words, self.reading)
+            })
+        })
+    }
+
+    /// Whether an `unless` makes the commands of `span` fine.
+    fn cleared(&self, span: &[Part]) -> bool {
+        let Reading {
+            edge,
+            quoted_clears,
+            ..
+        } = self.reading;
+        self.words.unless.iter().any(|unless| {
+            span.iter().any(|part| {
+                let words: Vec<Word> = part.words().map(|word| Word::plain(word.text)).collect();
+                let mut given = Given::default();
+                find::follows(unless, &words, &mut given, true, edge, quoted_clears, None)
+            })
+        })
+    }
+}
+
+impl Reading {
+    /// How an entry may be read, the likeliest first.
+    ///
+    /// One word alone is likelier a mention than a use unless it opens the
+    /// step. With an `unless` it is a thing whose every other use breaks
+    /// the rule, so it is found wherever it stands, as several words are.
+    /// Between two likely readings the wider goes first: too wide, it stops
+    /// an allowed example, and too narrow it misses in silence.
+    pub(crate) fn all(entry: &Entry) -> Result<Vec<Self>, Refusal> {
+        const NARROW_FIRST: [bool; 2] = [false, true];
+        const WIDE_FIRST: [bool; 2] = [true, false];
+        let step = refuse::step_words(&entry.step, true)?;
+        let alone = step.iter().map(Vec::len).sum::<usize>() == 1 && entry.unless.is_empty();
+        let starred =
+            entry.step.contains('*') || entry.unless.iter().any(|text| text.contains('*'));
+        let stars = if starred { &WIDE_FIRST[..] } else { &[false] };
+        let firsts = if alone { WIDE_FIRST } else { NARROW_FIRST };
+        let mut all = Vec::new();
+        for &star in stars {
+            for quoted in NARROW_FIRST {
+                for loose in NARROW_FIRST {
+                    for edge in Edge::ALL {
+                        for first in firsts {
+                            for quoted_clears in NARROW_FIRST {
+                                all.push(Self {
+                                    quoted,
+                                    loose,
+                                    edge,
+                                    first,
+                                    quoted_clears,
+                                    star,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// A guard's entries that work, and why each of the others is refused.
+pub(crate) fn accept(entries: &[Entry]) -> (Vec<Settled>, Vec<String>) {
+    let mut settled = Vec::new();
+    let mut refused = Vec::new();
+    if entries.len() > MAX_ENTRIES {
+        refused.push(refuse::too_many());
+    }
+    for (n, entry) in entries.iter().take(MAX_ENTRIES).enumerate() {
+        match refuse::few_passes(entry).map_or_else(|| Settled::settle(entry), Err) {
+            Ok(entry) => settled.push(entry),
+            Err(refusal) => refused.push(format!("guard[{n}] {refusal}")),
+        }
+    }
+    (settled, refused)
+}
