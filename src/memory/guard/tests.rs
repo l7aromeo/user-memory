@@ -86,6 +86,10 @@ fn a_line_reads_as_the_commands_it_runs() {
         ("(a)|\nb |& c", &["a", "| b", "| c"]),
         ("diff <(ls a) b", &["ls·a", "diff·$·b"]),
         ("git \\\n push 'a' \"b\\\nc\"", &["git·push·a·bc"]),
+        (
+            r#"a $'b\'c\nd\te\x' $"f $(g)"; h"#,
+            &["g", "a·b'c\nd\te\\x·f $(g)", "h"],
+        ),
         // A backslash keeps only what a shell would act on.
         (
             r"rm .\notes.txt C:\Users\me\",
