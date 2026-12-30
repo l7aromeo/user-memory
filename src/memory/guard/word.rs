@@ -1,6 +1,7 @@
 //! One word of a guard against one word of a step.
 
 use super::line::{Word, in_word, is_flag, placeholder};
+use super::seen;
 
 /// The marks that join names into one word: a path, a list, a setting, an
 /// account at a host, a port or a tag, an address's query.
@@ -72,6 +73,10 @@ pub(crate) struct Wanted {
     /// It has a dot inside: also the end of a longer name, such as
     /// `acme.example` in `www.acme.example`.
     dotted: bool,
+    /// The runs of its longest text, which a command must have to hold it
+    /// ([`seen::Seen`]). An option may stand as one letter among others, so
+    /// it asks for none.
+    pub(super) runs: Vec<usize>,
 }
 
 impl Wanted {
@@ -83,10 +88,18 @@ impl Wanted {
             around = [around[1], Some(c)];
             dotted
         });
+        let pieces = pieces(bare);
+        let texts = pieces.iter().filter_map(|piece| match piece {
+            Piece::Text(text) => Some(seen::fold(text)),
+            Piece::Placeholder(_) => None,
+        });
+        let longest = texts.max_by_key(String::len);
+        let longest = longest.filter(|_| word.file || !is_flag(word.text));
         Self {
             text: word.text.to_owned(),
             file: word.file,
-            pieces: pieces(bare),
+            runs: seen::runs(&longest.unwrap_or_default()).collect(),
+            pieces,
             ending: bare.starts_with('.'),
             dotted,
         }

@@ -25,6 +25,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/guards")
@@ -347,6 +348,38 @@ fn the_first_reading_that_gets_every_example_right_is_taken() {
             let settled = Settled::settle(&entry).ok().map(|entry| entry.reading);
             assert_eq!(settled, first, "{} {}", name(&path), entry.step);
         }
+    }
+}
+
+/// The longest a debug build may take for one long step against every entry
+/// of the trial, about nine times the 200 guards a user may have. The hook
+/// that will ask has 250 ms for everything, in a release build, which is
+/// far faster.
+const LONG_STEP: Duration = Duration::from_millis(1500);
+
+// Without the look at what a command has at all (`seen.rs`), the chain takes
+// forty times as long.
+#[test]
+fn a_long_step_meets_every_guard_in_time() {
+    let entries: Vec<Settled> = writers()
+        .iter()
+        .flat_map(|(_, writer, _)| writer.guards.values().flatten())
+        .filter_map(|entry| Settled::settle(&serde_json::from_value(entry.clone()).unwrap()).ok())
+        .collect();
+    let chain: Vec<String> = (0..400)
+        .map(|n| format!("cmd{n} --opt=a/b{n} x | sort > out{n}"))
+        .collect();
+    for line in [chain.join("; "), format!("x {}", "a/".repeat(20_000))] {
+        let taken = (0..3).map(|_| {
+            let started = Instant::now();
+            let step = Step::read(&line);
+            let held = entries.iter().filter(|entry| entry.breaks(&step, &[]));
+            std::hint::black_box(held.count());
+            started.elapsed()
+        });
+        // The best of three, since other tests run beside this one.
+        let best = taken.min().unwrap();
+        assert!(best < LONG_STEP, "{:.40}… took {best:?}", line);
     }
 }
 

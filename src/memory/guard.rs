@@ -13,6 +13,7 @@ mod find;
 mod kind;
 mod line;
 mod refuse;
+mod seen;
 #[cfg(test)]
 mod tests;
 mod word;
@@ -169,8 +170,7 @@ impl Settled {
                 }
                 let mut given = Given::default();
                 for (wanted, part) in wanted.iter().zip(span) {
-                    let words: Vec<Word> = part.words().collect();
-                    match find::fits(wanted, &words, self.reading) {
+                    match find::fits(wanted, part, self.reading) {
                         Some(found) => given.add(&found),
                         None => return false,
                     }
@@ -192,10 +192,9 @@ impl Settled {
     fn taken_in(&self, parts: &[Part]) -> impl Iterator<Item = Given> {
         let after = self.words.after.iter();
         after.flat_map(move |after| {
-            parts.iter().filter_map(move |part| {
-                let words: Vec<Word> = part.words().collect();
-                find::fits(after, &words, self.reading)
-            })
+            parts
+                .iter()
+                .filter_map(move |part| find::fits(after, part, self.reading))
         })
     }
 

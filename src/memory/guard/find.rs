@@ -1,6 +1,6 @@
 //! The words of a guard in one command of a step.
 
-use super::line::Word;
+use super::line::{Part, Word};
 use super::word::{Edge, Given, Wanted, glued};
 
 /// How a guard's words are read. The examples settle it
@@ -24,7 +24,11 @@ pub(crate) struct Reading {
 
 /// What a command gives the placeholders of `wanted`, when it holds its
 /// words as `reading` has them.
-pub(super) fn fits(wanted: &[Wanted], words: &[Word<'_>], reading: Reading) -> Option<Given> {
+pub(super) fn fits(wanted: &[Wanted], part: &Part, reading: Reading) -> Option<Given> {
+    if !wanted.iter().all(|wanted| part.may_have(&wanted.runs)) {
+        return None;
+    }
+    let words: Vec<Word> = part.words().collect();
     let Reading {
         quoted,
         loose,
@@ -35,7 +39,7 @@ pub(super) fn fits(wanted: &[Wanted], words: &[Word<'_>], reading: Reading) -> O
     let (opening, rest) = wanted.split_first()?;
     if opening.is_flag() {
         let mut given = Given::default();
-        return follows(wanted, words, &mut given, true, edge, true, None).then_some(given);
+        return follows(wanted, &words, &mut given, true, edge, true, None).then_some(given);
     }
     for (k, &word) in words.iter().enumerate() {
         let named = (!word.file)
