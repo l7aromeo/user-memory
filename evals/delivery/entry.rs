@@ -27,6 +27,7 @@
 mod memory {
     pub mod delivery;
     pub mod in_force;
+    pub mod line;
     pub mod matcher;
     pub mod target;
     pub mod words;

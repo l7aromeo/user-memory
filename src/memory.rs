@@ -34,6 +34,7 @@ pub(crate) mod hold;
 mod ids;
 mod in_force;
 mod index;
+mod line;
 mod links;
 pub(crate) mod matcher;
 pub(crate) mod migrate;
