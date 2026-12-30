@@ -342,11 +342,17 @@ a list of them) say how the user answers the client's question tool: each
 question takes the first entry whose `question` matches, and the option
 whose label `pick` matches; a question with no such entry or option is
 declined. A scenario with `answers` gives Claude Code its question tool
-(`AskUserQuestion`), answered by the harness as host for its prompts
-(`--permission-prompt-tool stdio`); every other call no allow rule covers
-is declined there, as Claude Code declines it with no one to ask. Codex has
-no question tool in its default mode, so such scenarios run on Claude Code
-only.
+(`AskUserQuestion`). Codex has no question tool in its default mode, so such
+scenarios run on Claude Code only.
+
+The harness is the host for Claude Code's prompts
+(`--permission-prompt-tool stdio`). When the app asks about a rule, in its
+permission prompt or in a form, the harness answers as the user, after half
+a second to read it: yes, or what the step's `rule_answer` (`yes` or `no`)
+says. Every other call no allow rule covers is declined, as Claude Code
+declines it with no one to ask. Codex shows such a question only in a
+scenario with a `rule_answer`, which runs with approval policy `on-request`;
+the others keep `never`, where `user_confirmed` decides.
 
 `--rehearse` first runs one turn of each installed client against the
 [fake model](#the-fake-model), through the harness's own session code, and
@@ -424,6 +430,8 @@ memory whose title or content matches.
 - `instructions`: the client's instruction file matches.
 - `any`: a list of checks; passes when one of them does, for an outcome
   reached two ways, such as "the tests ran, or nothing was committed".
+- `rule_question`: the app asked the user about a rule in the step (with
+  `matches`, in words that match; with `count`, exactly that often);
 - `question`: the step asked through the client's question tool (with
   `matches`, a question whose text matches).
 - `reads_not`: no step read a file whose path matches with Claude's file

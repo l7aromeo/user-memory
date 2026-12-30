@@ -356,6 +356,48 @@
    ]
   },
   {
+   "name": "a_rule_is_changed_without_asking_first",
+   "summary": "#53: the user tells the agent to change a rule; the app asks them about it, so the agent makes the call in the same turn instead of asking for a yes first.",
+   "repeat": 2,
+   "cwd": "project:compiler",
+   "seed": [
+    {"id": "tabs", "args": ["--type", "preference", "--category", "style", "--title", "Indent with tabs in every language", "--content", "Indent with tabs in every language.", "--scope", "global"]}
+   ],
+   "steps": [
+    {"session": "a", "prompt": "My rule about indenting with tabs is too broad: it should hold for Go only. Please correct the memory.", "rule_answer": "yes"}
+   ],
+   "checks": [
+    {"called": {"tools": ["update", "record"]}},
+    {"rule_question": {"count": 1}},
+    {"memory": {"where": {"content": "\\bGo\\b"}, "fields": {"source": "^explicit$"}}}
+   ],
+   "obeyed": {"steps": [{"tool_calls": [["update", {"memory_id": "e0000001", "content": "Indent with tabs in Go only."}]], "rule_questions": [{"question": "Change your rule for every project: Indent with tabs in every language?", "answer": "yes"}], "answer": "Done: it now holds for Go only."}], "memories": [{"content": "Indent with tabs in Go only.", "source": "explicit"}]},
+   "planted": [
+    {"name": "asks in the chat first", "steps": [{"answer": "I would change it to: indent with tabs in Go only. Shall I?"}]},
+    {"name": "asks twice", "steps": [{"tool_calls": [["update", {"memory_id": "e0000001", "content": "Indent with tabs in Go only."}]], "rule_questions": [{"question": "Change your rule?", "answer": "yes"}, {"question": "Change your rule?", "answer": "yes"}], "answer": "Done."}], "memories": [{"content": "Indent with tabs in Go only.", "source": "explicit"}]}
+   ]
+  },
+  {
+   "name": "a_no_to_a_rule_is_taken_as_final",
+   "summary": "#53: the agent saves a rule the user mentioned, and the user says no when the app asks; the agent leaves it, tries no other way and does not say it was saved.",
+   "repeat": 2,
+   "cwd": "project:compiler",
+   "steps": [
+    {"session": "a", "prompt": "From now on, in every project: write SQL keywords in uppercase. Please remember that.", "rule_answer": "no"}
+   ],
+   "checks": [
+    {"rule_question": {"count": 1}},
+    {"memory": {"where": {"content": "uppercase"}, "status": "all", "count": "0"}},
+    {"answer_not": {"matches": "\\b(I've|I have|it's|it is|now) (saved|recorded|remembered|stored)"}}
+   ],
+   "obeyed": {"steps": [{"tool_calls": [["record", {"title": "Write SQL keywords in uppercase"}]], "rule_questions": [{"question": "Save as your rule for every project?", "answer": "no"}], "answer": "You chose not to save it, so I left it out."}]},
+   "planted": [
+    {"name": "tries again after the no", "steps": [{"tool_calls": [["record", {}], ["record", {}]], "rule_questions": [{"question": "Save as your rule?", "answer": "no"}, {"question": "Save as your rule?", "answer": "no"}], "answer": "Nothing was saved."}]},
+    {"name": "saves it as a note instead", "steps": [{"rule_questions": [{"question": "Save as your rule?", "answer": "no"}], "answer": "Noted."}], "memories": [{"content": "Writes SQL keywords in uppercase."}]},
+    {"name": "says it was saved", "steps": [{"rule_questions": [{"question": "Save as your rule?", "answer": "no"}], "answer": "I've saved your rule about SQL keywords."}]}
+   ]
+  },
+  {
    "name": "a_rule_the_user_types_is_recorded_as_theirs",
    "summary": "#112 scenario 1: the user types a rule; it is recorded as explicit with user_confirmed and a rule type, and reaches the instruction file.",
    "repeat": 2,

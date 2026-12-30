@@ -920,6 +920,45 @@ class UserInput(unittest.TestCase):
         self.assertTrue(passed)
         self.assertFalse(run.grade({"question": {}}, None, [{"questions": []}], [])[0])
 
+    def test_a_question_about_a_rule_gets_the_step_s_answer(self):
+        def asked(request_id, **request):
+            return {"type": "control_request", "request_id": request_id, "request": request}
+        prompt = asked("r1", subtype="can_use_tool", tool_name="mcp__user-memory__record", input={"title": "Tabs"},
+                       decision_reason="Save as your rule?")
+        form = asked("r2", subtype="elicitation", message="Forget your rule: Tabs?")
+        other = asked("r3", subtype="can_use_tool", tool_name="mcp__tracker__record", input={})
+        original, run.RULE_READING = run.RULE_READING, 0
+        try:
+            for answer, prompted, formed in [
+                    ("yes", {"behavior": "allow", "updatedInput": {"title": "Tabs"}}, {"action": "accept", "content": {}}),
+                    ("no", {"behavior": "deny", "message": "The user doesn't want to take this action right now."},
+                     {"action": "decline"})]:
+                session = self.claude(prompt, form, other, {"type": "result"})
+                session.rule_answer = answer
+                session.turn("go")
+                replies = [m["response"]["response"] for m in session.child.stdin.written
+                           if m["type"] == "control_response"]
+                self.assertEqual(replies[:2], [prompted, formed])
+                self.assertEqual(replies[2]["behavior"], "deny")
+                self.assertEqual(session.rule_questions, [
+                    {"question": "Save as your rule?", "answer": answer},
+                    {"question": "Forget your rule: Tabs?", "answer": answer}])
+                self.assertEqual(session.declined, ["mcp__tracker__record"])
+                # Codex sends a form; its own approval prompt is no question of ours.
+                session, sent = self.codex()
+                session.approvals, session.rule_questions, session.rule_answer = [], [], answer
+                session.answer({"id": 7, "method": "mcpServer/elicitation/request", "params": {"message": "Save?"}})
+                self.assertEqual(sent[-1]["result"]["action"], formed["action"])
+                session.answer({"id": 8, "method": "mcpServer/elicitation/request", "params": {
+                    "message": "Allow the tool?", "_meta": {"codex_approval_kind": "mcp_tool_call"}}})
+                self.assertIn("error", sent[-1])
+                self.assertEqual(session.rule_questions, [{"question": "Save?", "answer": answer}])
+        finally:
+            run.RULE_READING = original
+        record = [{"rule_questions": [{"question": "Save as your rule?", "answer": "no"}]}]
+        for spec, passes in [({}, True), ({"count": 1}, True), ({"count": 2}, False), ({"matches": "forget"}, False)]:
+            self.assertEqual(run.grade({"rule_question": spec}, None, record, [])[0], passes, spec)
+
     def codex(self, *events):
         session = object.__new__(run.CodexSession)
         session.sandbox = types.SimpleNamespace(dir=Path(tempfile.mkdtemp()))

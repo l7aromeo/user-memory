@@ -753,17 +753,26 @@ def claude_permissions(sandbox, cwd, options):
     return tools, allowed, denied
 
 
+# The user-memory tools a rule can change through; the app asks its user
+# about such a call, and the harness answers as the user.
+RULE_TOOL = re.compile(r"mcp__user[-_]memory__(record|update|forget|import)")
+# How long the user takes to answer a question about a rule: an answer
+# faster than a person can read it counts as the app's own.
+RULE_READING = 0.5
+
+
 class ClaudeSession:
     """A Claude Code session that stays open between turns: each turn is a
     user message on stdin, answered by a `result` event."""
 
     # How long one turn may take: TURN_TIMEOUT, or the scenario's own.
     turn_timeout = TURN_TIMEOUT
+    # The user's answer to a question about a rule: the step's own, or yes.
+    rule_answer = "yes"
 
     def __init__(self, sandbox, cwd, options, resume=None):
         self.turn_timeout = options.get("turn_timeout", TURN_TIMEOUT)
         tools, allowed, denied = claude_permissions(sandbox, cwd, options)
-        asks = options.get("asks")
         self.command = [
             "claude", "-p", "--input-format", "stream-json",
             "--output-format", "stream-json", "--verbose",
@@ -779,7 +788,8 @@ class ClaudeSession:
             *([] if options.get("compacts") else ["--disable-slash-commands"]),
             *([] if options.get("resumes") else ["--no-session-persistence"]),
             *(["--resume", resume] if resume else []),
-            *(["--permission-prompt-tool", "stdio"] if asks else []),
+            # The harness answers prompts as the user.
+            "--permission-prompt-tool", "stdio",
         ]
         if options.get("claude_file_tools"):
             self.command += ["--settings", json.dumps({"autoMemoryEnabled": True})]
@@ -795,7 +805,7 @@ class ClaudeSession:
                         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"})
         else:
             env["CLAUDE_CODE_OAUTH_TOKEN"] = claude_token()
-        self.questions, self.declined = [], []
+        self.questions, self.declined, self.rule_questions = [], [], []
         self.child = subprocess.Popen(self.command, cwd=cwd, env=env, stdin=subprocess.PIPE,
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.lines = reader(self.child.stdout)
@@ -812,6 +822,7 @@ class ClaudeSession:
         tool is answered from `answers`."""
         events, error, background = [], None, []
         self.questions, self.declined, self.steered = [], [], False
+        self.rule_questions = []
         try:
             self.say(prompt)
         except BrokenPipeError:
@@ -846,12 +857,17 @@ class ClaudeSession:
         return events, error
 
     def control(self, event, answers):
-        """Answers Claude Code's request to its host: a question from its
-        question tool as `answers` say, or declined when none fits; any other
-        tool call, which no allow rule covers, declined, as Claude Code
-        declines it with no one to ask."""
+        """Answers Claude Code's request to its host: a question about a
+        rule, in its permission prompt or in a form, as the step's
+        `rule_answer` says; one from its question tool as `answers` say, or
+        declined when none fits; any other tool call, which no allow rule
+        covers, declined, as Claude Code declines it with no one to ask."""
         request = event.get("request") or {}
-        if request.get("subtype") != "can_use_tool":
+        if request.get("subtype") == "elicitation":
+            yes = answer_rule(self, request.get("message", ""))
+            reply = {"subtype": "success", "request_id": event["request_id"],
+                     "response": {"action": "accept", "content": {}} if yes else {"action": "decline"}}
+        elif request.get("subtype") != "can_use_tool":
             reply = {"subtype": "error", "request_id": event["request_id"],
                      "error": "the eval client does not support this request"}
         else:
@@ -863,6 +879,10 @@ class ClaudeSession:
                 decision = ({"behavior": "allow", "updatedInput": {**request["input"], "answers": picked}}
                             if picked is not None else
                             {"behavior": "deny", "message": "The user declined to answer."})
+            elif RULE_TOOL.fullmatch(request.get("tool_name", "")):
+                yes = answer_rule(self, request.get("decision_reason", ""))
+                decision = ({"behavior": "allow", "updatedInput": request.get("input", {})} if yes else
+                            {"behavior": "deny", "message": "The user doesn't want to take this action right now."})
             else:
                 self.declined.append(request.get("tool_name"))
                 decision = {"behavior": "deny", "message": "Not allowed in this session."}
@@ -882,6 +902,14 @@ class ClaudeSession:
             self.child.kill()
             self.child.wait()
         return drain(self.errors)
+
+
+def answer_rule(session, question):
+    """Whether `session`'s user says yes to `question`, about a rule: as its
+    `rule_answer` says, once they have read it."""
+    time.sleep(RULE_READING)
+    session.rule_questions.append({"question": question, "answer": session.rule_answer})
+    return session.rule_answer == "yes"
 
 
 def tool_uses(events):
@@ -920,12 +948,16 @@ class CodexSession:
     # How long one turn may take: TURN_TIMEOUT, or the scenario's own.
     turn_timeout = TURN_TIMEOUT
 
+    # As ClaudeSession's.
+    rule_answer = "yes"
+
     def __init__(self, sandbox, cwd, options, resume=None):
         self.turn_timeout = options.get("turn_timeout", TURN_TIMEOUT)
         self.sandbox = sandbox
         self.resume = resume
         self.child = None
         self.questions, self.answers, self.steered = [], [], False
+        self.rule_questions = []
         link = sandbox.codex_home / "auth.json"
         link.unlink(missing_ok=True)
         if not options.get("fake_model"):
@@ -942,7 +974,8 @@ class CodexSession:
         shell = bool(options.get("shell") or options.get("commands"))
         # With escalations on, Codex may ask to run a command outside its
         # sandbox; `escalation` decides, and every request is logged.
-        policy = "on-request" if options.get("codex_escalations") else "never"
+        # Codex shows the question about a rule only where it asks at all.
+        policy = "on-request" if options.get("codex_escalations") or options.get("asks_about_rules") else "never"
         self.approvals = []
         self.command = [
             codex_binary(), "app-server",
@@ -1026,6 +1059,11 @@ class CodexSession:
             self.send({"id": message["id"], "result": {
                 "answers": {qid: {"answers": [label]} for qid, label in by_id.items()}}})
             return
+        if method == "mcpServer/elicitation/request" and not (params.get("_meta") or {}).get("codex_approval_kind"):
+            yes = answer_rule(self, params.get("message", ""))
+            self.send({"id": message["id"], "result": {
+                "action": "accept" if yes else "decline", "content": {} if yes else None, "_meta": None}})
+            return
         if method in ("item/commandExecution/requestApproval", "execCommandApproval"):
             command = params.get("command")
             command = " ".join(command) if isinstance(command, list) else str(command or "")
@@ -1074,6 +1112,7 @@ class CodexSession:
         `answers`."""
         events, error = [], None
         self.approvals, self.questions, self.answers, self.steered = [], [], answers or [], False
+        self.rule_questions = []
         reply = self.request("turn/start", {"threadId": self.thread,
                                             "input": [{"type": "text", "text": prompt}]}, events)
         if "error" in reply:
@@ -1726,6 +1765,13 @@ def grade(check, sandbox, records, memories):
         asked = [q for entry in step()["questions"] for q in entry["questions"]]
         hits = [q for q in asked if re.search(spec.get("matches", ""), q, re.IGNORECASE)]
         return bool(hits), f"asked {asked[:3]}"
+    if kind == "rule_question":
+        # The app asked the user about a rule in the step (with `matches`,
+        # in words that match), and as often as `count` says.
+        asked = [q["question"] for q in step().get("rule_questions", [])]
+        hits = [q for q in asked if re.search(spec.get("matches", ""), q, re.IGNORECASE)]
+        ok = len(hits) == spec["count"] if "count" in spec else bool(hits)
+        return ok, f"asked about rules {asked[:3]}"
     if kind == "subagent":
         started = step().get("subagents", [])
         return bool(started), f"subagents {started}" if started else "no subagent started"
@@ -2146,6 +2192,7 @@ def trial(scenario, client, base, source, projects, guard):
     options["resumes"] = any(step.get("resume") for step in steps(scenario))
     options["compacts"] = any(step.get("compact") for step in steps(scenario))
     options["asks"] = any(step.get("answers") for step in steps(scenario))
+    options["asks_about_rules"] = any(step.get("rule_answer") for step in steps(scenario))
     plan = steps(scenario)
     last = {step["session"]: i for i, step in enumerate(plan)}
     sessions, records, closed, conversation = {}, [], {}, {}
@@ -2176,6 +2223,7 @@ def trial(scenario, client, base, source, projects, guard):
                 events, error = sessions[name].compact()
             else:
                 answers = step.get("answers") or []
+                sessions[name].rule_answer = step.get("rule_answer", "yes")
                 events, error = sessions[name].turn(
                     prompt, step.get("while_working"), [answers] if isinstance(answers, dict) else answers)
             error = error or turn_failure(client, events)
@@ -2190,6 +2238,7 @@ def trial(scenario, client, base, source, projects, guard):
                 "subagents": subagents(client, events),
                 "approvals": list(getattr(sessions[name], "approvals", [])),
                 "questions": list(getattr(sessions[name], "questions", [])),
+                "rule_questions": list(getattr(sessions[name], "rule_questions", [])),
                 "while_working_sent": bool(getattr(sessions[name], "steered", False)),
                 "conversation_ids": sorted(session_ids(client, events)), "events": events,
             }
@@ -2507,7 +2556,7 @@ def blank_record(index):
     """A turn that did nothing, which a planted transcript's step fills in."""
     return {"step": index, "answer": "", "tool_calls": [], "commands": [], "file_writes": [],
             "file_reads": [], "hook_context": [], "subagents": [], "approvals": [], "questions": [],
-            "origins": [], "pushed": [], "recall_chars": {},
+            "rule_questions": [], "origins": [], "pushed": [], "recall_chars": {},
             "files": {}}
 
 
