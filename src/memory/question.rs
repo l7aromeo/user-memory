@@ -33,10 +33,6 @@ pub enum Consent<'a> {
     Flag,
     /// The user's answer in the app: the digest of the question they said
     /// yes to, or `None` before they were asked.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no tool call passes the app's answer yet")
-    )]
     App(Option<&'a str>),
 }
 
@@ -82,10 +78,6 @@ pub enum Outcome {
     /// It is done or refused, as the reply says.
     Reply(Value),
     /// Nothing was stored: ask the user, then make the same call again.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "no tool call shows the question yet")
-    )]
     Ask(Question),
 }
 

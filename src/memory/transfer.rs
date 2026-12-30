@@ -1927,14 +1927,10 @@ pub fn export_named(db: &Path, input: &ExportMemories) -> Result<Value> {
     Ok(summary)
 }
 
-/// Previews, or with `apply` and `user_confirmed` applies, the import of
-/// `name` from the exports directory.
-pub fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
-    import_named_with(db, input, Zone::Local, Consent::Flag)?.reply()
-}
-
-/// [`import_named`], for a caller that can ask the user: an import that
-/// adds, changes or ends rules needs `consent`, one question for them all.
+/// Previews, or with `apply` and the user's yes applies, the import of
+/// `name` from the exports directory. Where `consent` is the app's, an
+/// import that adds, changes or ends rules asks once for them all; any
+/// other goes by `user_confirmed`.
 pub fn import_named_with(
     db: &Path,
     input: &ImportMemories,
@@ -2075,6 +2071,11 @@ fn same_file(checked: &fs::Metadata, opened: &fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The import of an app that cannot ask.
+    fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
+        import_named_with(db, input, Zone::Local, Consent::Flag)?.reply()
+    }
 
     struct Store {
         _dir: tempfile::TempDir,

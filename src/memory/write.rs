@@ -139,7 +139,7 @@ pub struct Record {
     pub user_confirmed: bool,
 }
 
-#[derive(Args, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Args, Deserialize, Serialize, JsonSchema)]
 pub struct Update {
     /// The memory to correct or confirm, by its full id or the 8 characters the index shows; a superseded one whose replacement was forgotten becomes active again. Rewording only its title, context, reason or evidence, or changing only its targets, keeps an observation or inference the agent's; any other change, or none (a confirmation), makes it the user's explicit statement.
     pub memory_id: MemoryRef,
@@ -301,7 +301,7 @@ fn present_targets<'de, D: serde::Deserializer<'de>>(
     Option::<Vec<AppliesTo>>::deserialize(input).map(Some)
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Clone, Deserialize, JsonSchema)]
 pub struct Forget {
     /// The memory to delete, by full id or the index's 8 characters. Give exactly one of memory_id, origin or import.
     #[serde(default)]
@@ -542,19 +542,15 @@ fn unchanged<T: From<Value>>(reason: &str) -> Result<T> {
     Ok(json!({"updated":false,"reason":reason}).into())
 }
 
+/// Records `input` on this machine, on the call's own `user_confirmed`.
 pub fn record(db: &Path, input: Record) -> Result<Value> {
-    record_in(db, input, Zone::Local)
+    record_with(db, input, Zone::Local, Consent::Flag)?.reply()
 }
 
-/// [`record`], with a bare day in `until` resolved for `zone`: where the
-/// call runs, the user's machine or a hosted server.
-pub fn record_in(db: &Path, input: Record, zone: Zone) -> Result<Value> {
-    record_with(db, input, zone, Consent::Flag)?.reply()
-}
-
-/// [`record_in`], for a caller that can ask the user: a record that makes
-/// or ends a rule needs `consent`, and without it stores nothing and
-/// returns the question.
+/// Records `input`, with a bare day in `until` resolved for `zone`: where
+/// the call runs, the user's machine or a hosted server. Where `consent`
+/// is the app's, a record that makes or ends a rule needs the user's yes,
+/// and without it stores nothing and returns the question.
 pub fn record_with(
     db: &Path,
     mut input: Record,
@@ -934,21 +930,16 @@ fn add_origin(conn: &Connection, id: Uuid, origin: &str) -> Result<()> {
     Ok(())
 }
 
+/// Updates a memory on this machine, on the call's own `user_confirmed`.
 pub fn update(db: &Path, input: Update) -> Result<Value> {
-    update_in(db, input, Zone::Local)
-}
-
-/// [`update`], with a bare day in `until` resolved for `zone`, as
-/// [`record_in`] does.
-pub fn update_in(db: &Path, input: Update, zone: Zone) -> Result<Value> {
-    update_with(db, input, zone, Consent::Flag)?.reply()
+    update_with(db, input, Zone::Local, Consent::Flag)?.reply()
 }
 
 /// Said to an update without the flag that no question stands in for.
 const UPDATE_NEEDS_REQUEST: &str = "Updating a memory needs the user's request: pass user_confirmed when the user asked for this change.";
 
-/// [`update_in`], for a caller that can ask the user, as [`record_with`]
-/// is: an update that makes, changes or ends a rule needs `consent`.
+/// Updates a memory, with `zone` and `consent` as [`record_with`] takes
+/// them: one that makes, changes or ends a rule asks.
 pub fn update_with(
     db: &Path,
     mut input: Update,

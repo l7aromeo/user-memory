@@ -55,12 +55,20 @@ enum Opening {
     Bare,
 }
 
+/// Longer than the time in which an answer counts as the app's own.
+const READING: Duration = Duration::from_millis(400);
+
+/// What the app says it can do: show its user a server's question.
+fn can() -> Value {
+    json!({"elicitation": {"form": {}}})
+}
+
 /// The `_meta` every 2026-07-28 request carries.
 fn meta() -> Value {
     json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
-        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientCapabilities": can(),
     })
 }
 
@@ -236,7 +244,7 @@ impl Session {
         match opening {
             Opening::Initialize => {
                 session.write(&[
-                    json!({"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}),
+                    json!({"jsonrpc":"2.0","id":"init","method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":can(),"clientInfo":{"name":"test","version":"1"}}}),
                     json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
                     json!({"jsonrpc":"2.0","id":"tools","method":"tools/list","params":{}}),
                 ]);
@@ -383,6 +391,61 @@ fn texts(reply: &Value) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// A call that saves a rule, which the app's user is asked about.
+fn rule_message(session: &Session, id: &str) -> Value {
+    let mut message = session.call_message(id, "record");
+    message["params"]["arguments"] = json!({"type":"preference","category":"style","title":"Always use tabs","content":"Always use tabs.","scope":"global"});
+    message
+}
+
+/// An upgrade while the user reads a question that came as the reply: no
+/// call is in flight, so the new code takes over, and it is the one that
+/// gets the answer and stores the rule.
+#[test]
+fn an_answer_given_after_an_upgrade_counts_for_the_new_code() {
+    for way in ways() {
+        let place = Place::new();
+        let mut session = place.serve_as(way, &[], Opening::Discover);
+        session.write(&[rule_message(&session, "asks")]);
+        let asked = session.reply("asks")["result"].clone();
+        assert_eq!(asked["resultType"], "input_required", "{way:?}: {asked}");
+        place.upgrade();
+        assert_eq!(session.version("between"), Some(NEWER.into()), "{way:?}");
+        std::thread::sleep(READING);
+        let mut answer = rule_message(&session, "answered");
+        answer["params"]["requestState"] = asked["requestState"].clone();
+        answer["params"]["inputResponses"] = json!({"rule":{"action":"accept","content":{}}});
+        session.write(&[answer]);
+        let reply = texts(&session.reply("answered")).concat();
+        assert!(reply.contains("\"stored\":true"), "{way:?}: {reply}");
+        session.close();
+    }
+}
+
+/// On the older version the call waits for the answer, so it is in flight:
+/// the hand-over waits for it, and loses neither the answer nor the rule.
+#[test]
+fn an_upgrade_waits_for_the_answer_to_an_open_question() {
+    for way in ways() {
+        let place = Place::new();
+        let mut session = place.serve(way, &[]);
+        session.write(&[rule_message(&session, "asks")]);
+        // Upgraded only once the question is out, so the call is in flight.
+        let asked = session.lines.recv_timeout(REPLY_WAIT).unwrap();
+        assert_eq!(asked["method"], "elicitation/create", "{way:?}: {asked}");
+        place.upgrade();
+        assert_eq!(session.version("between"), None, "{way:?}");
+        let answer =
+            json!({"jsonrpc":"2.0","id":asked["id"],"result":{"action":"accept","content":{}}});
+        std::thread::sleep(READING);
+        session.write(&[answer]);
+        let reply = texts(&session.reply("asks")).concat();
+        assert!(reply.contains("\"stored\":true"), "{way:?}: {reply}");
+        assert_eq!(session.version("after"), Some(NEWER.into()), "{way:?}");
+        session.close();
+    }
 }
 
 #[test]
