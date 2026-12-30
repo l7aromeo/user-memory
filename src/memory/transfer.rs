@@ -30,7 +30,7 @@ use super::{
     clean, history, ids,
     question::{self, Consent, Outcome, RULES_LISTED},
     read::is_rule as standing,
-    schema::{SCHEMA_VERSION, SELECT, connect, row, scratch, write},
+    schema::{SCHEMA_VERSION, SELECT, connect, row, scratch, write, write_as},
     selection::{Filter, Subset, candidates, local_path},
     similar::{Draft, Pool, similar},
     titles::{self, Titles},
@@ -1524,7 +1524,7 @@ fn import(
     };
 
     // Phase 3: write.
-    let mut tx = write(&conn)?;
+    let mut tx = write_as(&conn, yes.consent)?;
     tx.note(Some("import"), None, "")?;
     let mark = if history::kept(&tx)? {
         history::mark(&tx)?

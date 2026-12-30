@@ -10,6 +10,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+mod ahead;
+pub use ahead::{ASKING_TOOLS, Write};
 pub mod applies_to;
 pub mod backups;
 pub(crate) mod budget;

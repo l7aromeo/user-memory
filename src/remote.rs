@@ -28,6 +28,7 @@ pub(crate) mod delivery;
 mod gate;
 mod linger;
 pub(crate) mod marker;
+mod question;
 pub(crate) mod refused;
 pub(crate) mod scope;
 mod sessions;
@@ -567,6 +568,7 @@ pub async fn host(options: HostOptions) -> Result<()> {
     let titles = titles::routes(db.clone(), allowed.clone());
     let usage = usage::routes(db.clone(), allowed.clone());
     let stopped_route = stopped::routes(db.clone(), allowed.clone());
+    let question_route = question::routes(db.clone(), allowed.clone());
     let tag_route = tags::routes(db.clone(), allowed);
     let health = Health::new(db.clone());
     let service: StreamableHttpService<crate::UserMemoryServer, sessions::Sessions> =
@@ -580,10 +582,11 @@ pub async fn host(options: HostOptions) -> Result<()> {
             sessions::Sessions::start(),
             config,
         );
-    // /mcp, the export, import, delivery, titles, use, stopped and tags endpoints and a
-    // token's own revocation need a token (src/remote/gate.rs). `/` names
-    // the service for health checks and reverse-proxy smoke tests, reads no
-    // memory and needs no token; other paths are 404.
+    // /mcp, the export, import, delivery, titles, use, stopped, question and
+    // tags endpoints and a token's own revocation need a token
+    // (src/remote/gate.rs). `/` names the service for health checks and
+    // reverse-proxy smoke tests, reads no memory and needs no token; other
+    // paths are 404.
     let router = Router::new()
         .nest_service("/mcp", service)
         .merge(transfers)
@@ -591,6 +594,7 @@ pub async fn host(options: HostOptions) -> Result<()> {
         .merge(titles)
         .merge(usage)
         .merge(stopped_route)
+        .merge(question_route)
         .merge(tag_route)
         .merge(own_token)
         .layer(middleware::from_fn_with_state(gate, gate::authenticate))
@@ -738,39 +742,52 @@ fn with_folder_projects<M: serde::Serialize + serde::de::DeserializeOwned>(messa
     serde_json::from_value(value).unwrap_or(message)
 }
 
-/// `message` with a bare day in a `record` or `update` call's `until`
-/// replaced by its end in this machine's zone, so the server, whose zone
-/// isn't the user's, stores the user's end. Anything else, or a day this
-/// machine can't resolve, goes on as it came, for the server to judge.
+/// `message` as [`local_day`] sends it, when it is a tool call.
 fn with_local_day<M: serde::Serialize + serde::de::DeserializeOwned>(message: M) -> M {
     let Ok(mut value) = serde_json::to_value(&message) else {
         return message;
     };
-    let writes = value.get("method").and_then(|m| m.as_str()) == Some("tools/call")
-        && matches!(
-            value.pointer("/params/name").and_then(|n| n.as_str()),
-            Some("record" | "update")
-        );
-    let Some(until) = value
-        .pointer_mut("/params/arguments/until")
-        .filter(|_| writes)
-    else {
+    if value["method"] != "tools/call" {
+        return message;
+    }
+    let Some(tool) = value["params"]["name"].as_str().map(str::to_owned) else {
         return message;
     };
+    let resolved = value
+        .pointer_mut("/params/arguments")
+        .is_some_and(|arguments| local_day(&tool, arguments));
+    if resolved {
+        serde_json::from_value(value).unwrap_or(message)
+    } else {
+        message
+    }
+}
+
+/// Replaces a bare day in the `until` of a `record` or `update` by its end
+/// in this machine's zone, so the server, whose zone isn't the user's,
+/// stores the user's end; says whether it did. Anything else, or a day this
+/// machine can't resolve, goes on as it came, for the server to judge.
+fn local_day(tool: &str, arguments: &mut serde_json::Value) -> bool {
+    let Some(until) = arguments
+        .get_mut("until")
+        .filter(|_| matches!(tool, "record" | "update"))
+    else {
+        return false;
+    };
     let Ok(mut given) = serde_json::from_value::<crate::memory::until::Until>(until.clone()) else {
-        return message;
+        return false;
     };
     if given
         .resolve_day(crate::memory::until::Zone::Local)
         .is_err()
     {
-        return message;
+        return false;
     }
     let Ok(resolved) = serde_json::to_value(given) else {
-        return message;
+        return false;
     };
     *until = resolved;
-    serde_json::from_value(value).unwrap_or(message)
+    true
 }
 
 /// The tool reply `reply` with `notices` added as text items after its own
@@ -1059,6 +1076,11 @@ async fn forward<R: Transport<RoleClient>>(
         tokio::select! {
             message = Transport::<RoleServer>::receive(&mut local) => {
                 let Some(message) = message else { break; };
+                // The hook saw the call as the app sent it.
+                let message = match crate::asking::ahead::carried(&serde_json::to_value(&message)?) {
+                    Some(noted) => serde_json::from_value(noted)?,
+                    None => message,
+                };
                 let mut message = with_local_day(with_folder_projects(message));
                 let mut value = serde_json::to_value(&message)?;
                 if let Some(marked) = questions.unread(&value) {

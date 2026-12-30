@@ -139,8 +139,8 @@ them once:
 | Claude Code's `PreCompact` | `pre-compact` | asks the compaction's summary to keep the ids and titles of what the context worked with ([after compaction](how-it-works.md#after-compaction)) |
 
 Claude Code's `PreToolUse` hook runs for the tools it acts on:
-`Bash|PowerShell|Monitor|Agent|Task|SendMessage`. Codex's runs before every
-tool call (matcher `*`), and the binary decides by the tool's name: Codex
+`^(Bash|PowerShell|Monitor|Agent|Task|SendMessage|mcp__.+__(record|update|forget|import))$`.
+Codex's runs before every tool call (matcher `*`), and the binary decides by the tool's name: Codex
 asks for a new review whenever a hook's matcher changes, and the binary can
 change its list in a release without one. For a tool it does not act on,
 the hook reads its input and exits, printing nothing, in a few

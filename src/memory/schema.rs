@@ -1,6 +1,6 @@
 //! SQLite storage: schema, connection and row mapping.
 
-use super::{Memory, in_force::live};
+use super::{Consent, Memory, in_force::live};
 use crate::private;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
@@ -610,6 +610,16 @@ pub(super) struct Write<'c> {
     /// The store's latest change when this write began, for a file-backed
     /// store that counts its changes.
     since: Option<i64>,
+    /// Whether every commit leaves the store as it was.
+    rehearsal: bool,
+}
+
+/// [`write`] for a call that `consent` may let change nothing: its commit
+/// then rolls back, with no copy or backup made after it.
+pub(super) fn write_as<'c>(conn: &'c Connection, consent: Consent<'_>) -> Result<Write<'c>> {
+    let mut tx = write(conn)?;
+    tx.rehearsal = matches!(consent, Consent::Rehearsal);
+    Ok(tx)
 }
 
 pub(super) fn write(conn: &Connection) -> Result<Write<'_>> {
@@ -666,6 +676,7 @@ fn write_at<'c>(gate: &'static Gate, conn: &'c Connection, wait: Duration) -> Re
         turn,
         conn,
         since,
+        rehearsal: false,
     })
 }
 
@@ -838,6 +849,9 @@ impl Write<'_> {
         removed: bool,
         removing: Option<super::delivery_files::Removing>,
     ) -> Result<super::delivery_files::Left> {
+        if self.rehearsal {
+            return Ok(super::delivery_files::Left::default());
+        }
         let local = conn_file(self.conn).filter(|_| self.file.is_some());
         let removal = match (removing, &local) {
             (Some(removing), Some(db)) => {
@@ -852,6 +866,7 @@ impl Write<'_> {
             turn,
             conn,
             since: _,
+            rehearsal: _,
         } = self;
         let committed = (|| -> Result<()> {
             if named {

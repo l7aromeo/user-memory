@@ -476,9 +476,9 @@ const PATHS: &[(&str, Case)] = &[
 
 /// The calls that open a write on the store: a write transaction on one
 /// connection, or the store's turn for a writer that makes its own.
-const OPENERS: [&str; 2] = ["write(&", "store_turn("];
+const OPENERS: [&str; 3] = ["write(&", "write_as(&", "store_turn("];
 
-/// Whether `rest`, what follows an opener, is one argument: `write(&conn)`
+/// Whether `rest`, what follows `write(&`, is one argument: `write(&conn)`
 /// opens a write, where `write(&key, &value)` in setup writes a variable.
 fn one_argument(rest: &str) -> bool {
     let name = rest.trim_start_matches(|c: char| c.is_alphanumeric() || c == '_');
@@ -515,7 +515,7 @@ fn write_paths() -> BTreeSet<String> {
                     .take_while(|c| c.is_alphanumeric() || *c == '_')
                     .collect();
                 // The definitions of the openers are not callers.
-                if name == "write" || name == "store_turn" {
+                if matches!(name.as_str(), "write" | "write_as" | "store_turn") {
                     function = None;
                     continue;
                 }

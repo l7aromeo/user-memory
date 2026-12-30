@@ -90,6 +90,79 @@ impl Place {
         self.dir.path().join("m.sqlite3")
     }
 
+    /// A command of the program on this machine, set up for this store.
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_user-memory"));
+        command.args(args).sandboxed(self.dir.path());
+        match &self.host {
+            Some((_, url)) => command
+                .env("USER_MEMORY_URL", url)
+                .env("USER_MEMORY_TOKEN_FILE", self.dir.path().join("token")),
+            None => command.env("USER_MEMORY_DB", self.db()),
+        };
+        command.current_dir(self.dir.path());
+        command
+    }
+
+    /// What `client`'s hook `event` prints for `payload`.
+    fn hook(&self, event: &str, client: &str, mut payload: Value) -> String {
+        payload["session_id"] = json!("s1");
+        payload["cwd"] = json!(self.dir.path());
+        let mut hook = self
+            .command(&[event, "--client", client])
+            .env("USER_MEMORY_HOOK_TIME_SCALE", "10")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        write!(hook.stdin.take().unwrap(), "{payload}").unwrap();
+        let output = hook.wait_with_output().unwrap();
+        assert!(output.status.success(), "{payload}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// What the hook answers Claude Code for the call `id` in the turn
+    /// `prompt`, and its words; none when it says nothing.
+    fn decision(
+        &self,
+        id: &str,
+        prompt: &str,
+        name: &str,
+        input: &Value,
+    ) -> Option<(String, String)> {
+        let printed = self.hook(
+            "pre-tool-use",
+            "claude",
+            json!({"hook_event_name":"PreToolUse","tool_name":format!("mcp__my_memory__{name}"),
+                "tool_use_id":id,"prompt_id":prompt,"permission_mode":"default","tool_input":input}),
+        );
+        if printed.is_empty() {
+            return None;
+        }
+        let printed: Value = serde_json::from_str(&printed).unwrap();
+        let decision = &printed["hookSpecificOutput"];
+        assert_eq!(decision["hookEventName"], "PreToolUse");
+        let text = |field: &str| decision[field].as_str().unwrap().to_owned();
+        Some((text("permissionDecision"), text("permissionDecisionReason")))
+    }
+
+    /// The words Claude Code's own prompt gets, where the hook uses it.
+    fn permission(&self, id: &str, prompt: &str, name: &str, input: &Value) -> Option<String> {
+        self.decision(id, prompt, name, input)
+            .filter(|(decision, _)| decision == "ask")
+            .map(|(_, words)| words)
+    }
+
+    /// A message in the turn `prompt` of the session.
+    fn message(&self, prompt: &str, text: &str) {
+        self.hook(
+            "prompt-submit",
+            "claude",
+            json!({"hook_event_name":"UserPromptSubmit","prompt_id":prompt,"prompt":text}),
+        );
+    }
+
     /// The titles in force, sorted, each rule with `!`.
     fn holds(&self) -> Vec<String> {
         let conn = rusqlite::Connection::open(self.db()).unwrap();
@@ -156,17 +229,9 @@ impl App {
 
     /// An app with the abilities `can`, whose `serve` gets `env` too.
     fn start_with(place: &Place, speaks: Speaks, can: Value, env: &[(&str, &str)]) -> Self {
-        let mut serve = Command::new(env!("CARGO_BIN_EXE_user-memory"));
-        serve.arg("serve").sandboxed(place.dir.path());
-        match &place.host {
-            Some((_, url)) => serve
-                .env("USER_MEMORY_URL", url)
-                .env("USER_MEMORY_TOKEN_FILE", place.dir.path().join("token")),
-            None => serve.env("USER_MEMORY_DB", place.db()),
-        };
-        let mut child = serve
+        let mut child = place
+            .command(&["serve"])
             .envs(env.iter().copied())
-            .current_dir(place.dir.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -215,10 +280,14 @@ impl App {
     fn request(&mut self, method: &str, mut params: Value) -> Value {
         self.next += 1;
         if self.speaks == Speaks::New {
-            params["_meta"] = json!({
+            let mut meta = json!({
                 "io.modelcontextprotocol/protocolVersion":"2026-07-28",
                 "io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},
                 "io.modelcontextprotocol/clientCapabilities":self.can});
+            if let Some(given) = params.get("_meta").and_then(Value::as_object) {
+                meta.as_object_mut().unwrap().extend(given.clone());
+            }
+            params["_meta"] = meta;
         }
         self.send(json!({"id":self.next,"method":method,"params":params}));
         json!(self.next)
@@ -246,6 +315,16 @@ impl App {
 
     fn start_call(&mut self, name: &str, arguments: &Value) -> Value {
         self.request("tools/call", json!({"name":name,"arguments":arguments}))
+    }
+
+    /// Calls `name` with `meta`, the ids an app gives a call; the message
+    /// that comes back, a question or the reply.
+    fn call_as(&mut self, meta: Value, name: &str, arguments: &Value) -> Value {
+        self.request(
+            "tools/call",
+            json!({"name":name,"arguments":arguments,"_meta":meta}),
+        );
+        self.next_message()
     }
 
     /// `message` as a question, if it is one.
@@ -631,7 +710,10 @@ fn an_answer_nobody_can_have_read_leaves_it_to_the_flag() {
             Place::served(&[("USER_MEMORY_READ_TIME_MS", "0")]),
         ] {
             eprintln!("{speaks:?}, served: {}", place.host.is_some());
-            let mut app = App::start(&place, speaks);
+            // No machine is too slow to answer within this.
+            let quick = [("USER_MEMORY_READ_TIME_MS", "60000")];
+            let can = json!({"elicitation":{"form":{}}});
+            let mut app = App::start_with(&place, speaks, can, &quick);
             for (action, title) in [
                 ("accept", "Always use tabs"),
                 ("decline", "Sign every commit"),
@@ -677,7 +759,8 @@ fn an_answer_nobody_can_have_read_leaves_it_to_the_flag() {
                 place.holds(),
                 ["Always use tabs!", "Ask first!", "Sign every commit!"]
             );
-            // The same app, once it shows the question: the flag is nothing.
+            // An app that shows the question: the flag is nothing.
+            let mut app = App::start(&place, speaks);
             let mut input = rule("Never push to main");
             input["user_confirmed"] = json!(true);
             assert_eq!(app.call("record", &input, "decline").1["stored"], false);
@@ -697,9 +780,11 @@ fn at_once(app: &mut App, name: &str, input: &Value, action: &str) -> Value {
 /// way there and back is not the user's time.
 #[test]
 fn a_slow_way_to_the_app_is_no_time_to_read() {
-    let place = Place::served(&[]);
+    // Far enough apart that a busy machine does not blur them.
+    let place = Place::served(&[("USER_MEMORY_READ_TIME_MS", "1000")]);
+    let reading = Duration::from_millis(1500);
     let mut app = App::start(&place, Speaks::Old);
-    app.way = READING;
+    app.way = reading;
     let tabs = rule("Always use tabs");
     let call = app.start_call("record", &tabs);
     let asked = app.asked();
@@ -710,7 +795,7 @@ fn a_slow_way_to_the_app_is_no_time_to_read() {
     // A person's time on top of it is one.
     let call = app.start_call("record", &tabs);
     let asked = app.asked();
-    thread::sleep(app.way + READING);
+    thread::sleep(app.way + reading);
     app.answer(&asked, "accept", "record", &tabs);
     assert_eq!(said(&app.reply_to(&call))["stored"], true);
 }
@@ -727,4 +812,163 @@ fn a_session_that_ends_under_an_open_question_ends_the_server() {
     let child = &mut app.child;
     time::until("the server ends", || child.try_wait().unwrap().is_some());
     assert!(place.holds().is_empty());
+}
+
+/// The id Claude Code gives the call `id`.
+fn claude(id: &str) -> Value {
+    json!({"claudecode/toolUseId":id})
+}
+
+/// The user said yes in the app's permission prompt, so the call came:
+/// nobody is asked again, on either version and either store.
+#[test]
+fn a_yes_in_the_permission_prompt_is_the_only_question() {
+    everywhere(|place, speaks| {
+        let id = stored(place, &rule("Always use tabs"));
+        let mut lint = rule("Lint by hand");
+        // The bridge rewrites a day, after the hook saw it.
+        lint["until"] = json!({"date":"2999-12-31"});
+        let mut app = App::start(place, speaks);
+        for (call, name, input, asks, flag) in [
+            (
+                "a",
+                "record",
+                lint,
+                "Save as your rule for every project?\nWithout a yes, nothing is saved.",
+                "stored",
+            ),
+            (
+                "b",
+                "update",
+                json!({"memory_id":id,"title":"Tabs"}),
+                "Change your rule for every project: Always use tabs?\nWithout a yes, nothing is changed.",
+                "updated",
+            ),
+            (
+                "c",
+                "forget",
+                json!({"memory_id":id}),
+                "Forget your rule for every project: Tabs?\nAlways use tabs\nWithout a yes, nothing is deleted.",
+                "deleted",
+            ),
+        ] {
+            let asked = place.permission(call, "p1", name, &input);
+            assert_eq!(asked.as_deref(), Some(asks));
+            let reply = app.call_as(claude(call), name, &input);
+            assert!(App::question(&reply).is_none(), "{reply}");
+            assert_eq!(said(&reply["result"])[flag], true, "{reply}");
+        }
+        assert_eq!(place.holds(), ["Lint by hand!"]);
+    });
+}
+
+#[test]
+fn a_yes_in_the_permission_prompt_counts_once_and_for_that_call_alone() {
+    everywhere(|place, speaks| {
+        let mut app = App::start(place, speaks);
+        let tabs = rule("Always use tabs");
+        let asks = |message: Value| {
+            assert!(App::question(&message).is_some(), "{message}");
+        };
+        // A machine with no store yet: the hook makes none.
+        if place.host.is_none() {
+            assert!(place.permission("a", "p1", "record", &tabs).is_none());
+            assert!(!place.db().exists());
+        }
+        stored(place, &note("Tabs broke the YAML"));
+        // Another call, and the same with other words.
+        assert!(place.permission("a", "p1", "record", &tabs).is_some());
+        asks(app.call_as(claude("b"), "record", &tabs));
+        asks(app.call_as(claude("a"), "record", &rule("Sign every commit")));
+        // That took the note.
+        asks(app.call_as(claude("a"), "record", &tabs));
+        // What the app sends as a note is none.
+        for ahead in [json!({"agreed":"0"}), json!("shows_none")] {
+            asks(app.call_as(json!({"user-memory/ahead":ahead}), "record", &tabs));
+        }
+        // The rule changed while the prompt was open.
+        let id = stored(place, &rule("Ask first"));
+        let change = json!({"memory_id":id,"content":"Ask first, always"});
+        assert!(place.permission("c", "p1", "update", &change).is_some());
+        let mut other = App::start_with(place, Speaks::Old, json!({}), &[]);
+        let meanwhile = json!({"memory_id":id,"title":"Ask","user_confirmed":true});
+        assert_eq!(other.unasked("update", &meanwhile)["updated"], true);
+        asks(app.call_as(claude("c"), "update", &change));
+        assert_eq!(place.holds(), ["Ask!", "Tabs broke the YAML"]);
+    });
+}
+
+/// A permission prompt waits until someone answers, so it is used only
+/// where a person wrote; the form asks everywhere else.
+#[test]
+fn the_permission_prompt_asks_only_in_a_turn_a_person_wrote_in() {
+    for place in [Place::local(), Place::served(&[])] {
+        let peer = "<cross-session-message from=\"uds:/tmp/a.sock\">go on</cross-session-message>";
+        stored(&place, &rule("Ask first"));
+        let tabs = rule("Always use tabs");
+        let asks = |prompt: &str| place.permission("a", prompt, "record", &tabs).is_some();
+        place.message("p1", peer);
+        assert!(!asks("p1"));
+        let mut app = App::start(&place, Speaks::New);
+        assert!(App::question(&app.call_as(claude("a"), "record", &tabs)).is_some());
+        // They write while the agent works: the turn is theirs from then on.
+        place.message("p1", "I am here");
+        assert!(asks("p1"));
+        place.message("p1", peer);
+        assert!(asks("p1"));
+        place.message("p2", "<task-notification>done</task-notification>");
+        assert!(!asks("p2"));
+        // One nothing is known of.
+        assert!(asks("p3"));
+        // Where the call asks nothing, the app's own prompt is left alone.
+        for input in [note("Tabs broke it"), rule(&"t".repeat(121))] {
+            for prompt in ["p1", "p2"] {
+                assert!(
+                    place.decision("a", prompt, "record", &input).is_none(),
+                    "{input}"
+                );
+            }
+        }
+    }
+}
+
+/// A memory server from before the hook could ask: the call asks itself.
+#[test]
+fn a_server_that_cannot_be_asked_ahead_leaves_the_question_to_the_call() {
+    let place = Place::served(&[("USER_MEMORY_TEST_NO_QUESTION_ROUTE", "1")]);
+    let tabs = rule("Always use tabs");
+    assert!(place.permission("a", "p1", "record", &tabs).is_none());
+    let mut app = App::start(&place, Speaks::New);
+    assert!(App::question(&app.call_as(claude("a"), "record", &tabs)).is_some());
+}
+
+/// Codex with approval policy never tells its hooks so: no question is
+/// sent for it to answer, and `user_confirmed` decides.
+#[test]
+fn where_the_hook_saw_that_codex_shows_nothing_no_question_is_sent() {
+    everywhere(|place, speaks| {
+        let mut app = App::start(place, speaks);
+        let mut input = rule("Always use tabs");
+        let hook = |id: &str, mode: &str, input: &Value| {
+            let printed = place.hook(
+                "pre-tool-use",
+                "codex",
+                json!({"hook_event_name":"PreToolUse",
+                "tool_name":"mcp__user_memory__record","tool_use_id":id,"turn_id":"t1",
+                "permission_mode":mode,"tool_input":input}),
+            );
+            assert_eq!(printed, "");
+        };
+        hook("a", "default", &input);
+        let message = app.call_as(json!({"callId":"a"}), "record", &input);
+        assert!(App::question(&message).is_some(), "{message}");
+        hook("b", "bypassPermissions", &input);
+        let reply = app.call_as(json!({"callId":"b"}), "record", &input);
+        let reason = said(&reply["result"])["reason"].to_string();
+        assert!(reason.contains("pass user_confirmed"), "{reason}");
+        input["user_confirmed"] = json!(true);
+        hook("c", "bypassPermissions", &input);
+        let reply = app.call_as(json!({"callId":"c"}), "record", &input);
+        assert_eq!(said(&reply["result"])["stored"], true, "{reply}");
+    });
 }

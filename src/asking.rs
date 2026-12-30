@@ -10,13 +10,18 @@
 //!
 //! Only an accepted question is a yes, and only to the words it showed
 //! ([`Consent`]). An app that cannot ask goes by `user_confirmed`, and so
-//! does one that says it can and then answers in the user's place.
+//! does one that says it can and then answers in the user's place. Where
+//! the app asked them for permission before the call, that is their yes
+//! ([`ahead`]).
+
+pub mod ahead;
 
 use crate::{
     Reply, blocking,
     memory::{Consent, Outcome, Question},
     synced,
 };
+use ahead::Ahead;
 use rmcp::{
     ErrorData, Peer, RoleServer,
     handler::server::{common::FromContextPart, tool::ToolCallContext},
@@ -289,11 +294,31 @@ pub struct App {
     received: Instant,
     responses: Option<InputResponses>,
     state: Option<String>,
+    /// Whether the app reaches this server over a network.
+    far: bool,
+    /// What the app's hook found out before the call.
+    ahead: Option<Ahead>,
 }
 
+/// A tool takes this before its `Parameters`, which take the arguments a
+/// note is checked against.
 impl<S> FromContextPart<ToolCallContext<'_, S>> for App {
     fn from_context_part(call: &mut ToolCallContext<'_, S>) -> Result<Self, ErrorData> {
+        // Only a call over HTTP carries the request it came in.
+        let request = &call.request_context;
+        let far = request
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .is_some();
+        let ahead = if far {
+            ahead::sent(&request.meta)
+        } else {
+            let arguments = call.arguments.clone().map(Value::Object);
+            ahead::take(&request.meta, &arguments.unwrap_or_default())
+        };
         Ok(Self {
+            far,
+            ahead,
             context: call.request_context.clone(),
             received: Instant::now(),
             responses: call.input_responses.take(),
@@ -350,14 +375,12 @@ impl App {
         work: impl Fn(Consent<'_>) -> Result<Outcome, String> + Send + Sync + 'static,
     ) -> CallToolResponse {
         let work = Arc::new(work);
-        // Only a call over HTTP carries the request it came in.
-        let far = self
-            .context
-            .extensions
-            .get::<axum::http::request::Parts>()
-            .is_some();
-        let mut asks = self.asks();
+        let ahead = self.ahead.take();
+        let mut asks = self.asks() && ahead != Some(Ahead::ShowsNone);
         let mut answer = asks.then(|| self.brought()).flatten();
+        if let (None, Some(Ahead::Agreed(digest))) = (&answer, ahead) {
+            answer = Some(Answer::Yes(digest));
+        }
         loop {
             let yes = match answer {
                 None => None,
@@ -393,7 +416,7 @@ impl App {
                 )
                 .into();
             }
-            answer = Some(self.ask(question, far).await);
+            answer = Some(self.ask(question).await);
         }
     }
 
@@ -413,11 +436,10 @@ impl App {
     }
 
     /// Sends `question` to the app and waits for the answer, within what is
-    /// left of the call's [`ANSWER_WAIT`]. The app is `far` when it reaches
-    /// this server over a network. A call cancelled meanwhile has no
+    /// left of the call's [`ANSWER_WAIT`]. A call cancelled meanwhile has no
     /// answer, even when one comes: its agent was told that it failed.
-    async fn ask(&self, question: Question, far: bool) -> Answer {
-        let way = if far {
+    async fn ask(&self, question: Question) -> Answer {
+        let way = if self.far {
             self.way().await
         } else {
             Duration::ZERO

@@ -6,6 +6,7 @@
 //! short line at session start and nothing before a prompt, so the client
 //! session continues normally.
 
+mod asks;
 mod live;
 mod recall;
 mod restore;
@@ -16,6 +17,7 @@ mod tags;
 mod tools;
 mod used;
 
+pub(crate) use asks::ASK_LIMIT;
 pub use restore::{pre_compact, working_set};
 pub use subagent::subagent_start;
 #[cfg(test)]
@@ -1240,6 +1242,8 @@ async fn changes(
     progress: &Progress,
 ) -> Option<Found> {
     let bytes = payload().await?;
+    // First, since a prompt cut off at its limit still opens a turn.
+    asks::note_turn(client, &bytes, std_deadline(deadline));
     let origin = origin(client, &bytes);
     let path = session_file(client, &bytes)?;
     let payload: Value = serde_json::from_slice(&bytes).ok()?;
