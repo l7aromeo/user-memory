@@ -1,0 +1,178 @@
+//! The words of a guard in one command of a step.
+
+use super::line::Word;
+use super::word::{Edge, Given, Wanted, glued};
+
+/// How a guard's words are read. The examples settle it
+/// ([`super::Reading::all`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// The first word may also stand inside quoted text.
+    pub(crate) quoted: bool,
+    /// The words only have to come in order; otherwise the second plain
+    /// word comes right after the first, past options and their values.
+    pub(crate) loose: bool,
+    pub(crate) edge: Edge,
+    /// The first word opens the step; otherwise it may stand after others,
+    /// so whatever runs a command in front of it needs no list.
+    pub(crate) first: bool,
+    /// A word inside quoted text may make a step fine.
+    pub(crate) quoted_clears: bool,
+    /// A star joined to a word is any text, as in a shell.
+    pub(crate) star: bool,
+}
+
+/// What a command gives the placeholders of `wanted`, when it holds its
+/// words as `reading` has them.
+pub(super) fn fits(wanted: &[Wanted], words: &[Word<'_>], reading: Reading) -> Option<Given> {
+    let Reading {
+        quoted,
+        loose,
+        edge,
+        first,
+        ..
+    } = reading;
+    let (opening, rest) = wanted.split_first()?;
+    if opening.is_flag() {
+        let mut given = Given::default();
+        return follows(wanted, words, &mut given, true, edge, true, None).then_some(given);
+    }
+    for (k, &word) in words.iter().enumerate() {
+        let named = (!word.file)
+            .then(|| glued(word.text).or_else(|| word.text.strip_prefix("--")))
+            .flatten()
+            .filter(|name| !name.is_empty());
+        if word.is_flag() && named.is_none() || first && !word.file && assignment(word.text) {
+            continue;
+        }
+        let plain = Word::plain(named.unwrap_or(word.text));
+        let mut given = Given::default();
+        let own = if first { Edge::Whole } else { edge };
+        if opening.takes(plain, &mut given, own, quoted)
+            || !opening.text.contains('/')
+                && opening.takes(program(plain), &mut given, Edge::Whole, quoted)
+        {
+            // Further words may stand in the same quoted text.
+            let begun = quoted.then(|| opening.inside(plain, 0)).flatten();
+            let begun = begun.map(|end| end + word.text.len() - plain.text.len());
+            let after = if begun.is_some() { k } else { k + 1 };
+            if follows(rest, &words[after..], &mut given, loose, edge, true, begun) {
+                return Some(given);
+            }
+        }
+        if first {
+            break;
+        }
+    }
+    None
+}
+
+/// Whether `words` hold what `wanted` asks for, in its order; options may
+/// stand anywhere. Read tightly, the first other word comes right after the
+/// guard's first one, past options and their values. `begun` is where the
+/// guard's first word ends inside the quoted text `words` opens with, when
+/// it was found there.
+pub(super) fn follows(
+    wanted: &[Wanted],
+    words: &[Word<'_>],
+    given: &mut Given,
+    loose: bool,
+    edge: Edge,
+    quoted: bool,
+    begun: Option<usize>,
+) -> bool {
+    let mut taken = vec![false; words.len()];
+    let mut rest = Vec::with_capacity(wanted.len());
+    let mut i = 0;
+    while let Some(part) = wanted.get(i) {
+        i += 1;
+        if !part.is_flag() {
+            rest.push(part);
+            continue;
+        }
+        let at = (0..words.len()).find(|&k| {
+            !taken[k] && (part.is_letter_of(words[k]) || part.takes(words[k], given, edge, quoted))
+        });
+        let Some(at) = at else {
+            return false;
+        };
+        taken[at] = !part.is_letter_of(words[at]);
+        // An option's value stands right after it.
+        if let Some(value) = wanted.get(i).filter(|value| !value.is_flag())
+            && let Some(&word) = words.get(at + 1)
+            && value.takes(word, given, edge, quoted)
+        {
+            taken[at + 1] = true;
+            i += 1;
+        }
+    }
+    let mut rest = rest.into_iter().peekable();
+    let mut start = 0;
+    let mut text_at = begun;
+    if begun.is_none()
+        && !loose
+        && let Some(next) = rest.next_if(|next| is_name(next))
+    {
+        let mut found = None;
+        for (k, &word) in words.iter().enumerate() {
+            if taken[k] || word.is_flag() {
+                continue;
+            }
+            if next.takes(word, given, edge, quoted) {
+                found = Some(k);
+                break;
+            }
+            if k == 0 || !words[k - 1].is_flag() {
+                return false;
+            }
+        }
+        let Some(k) = found else {
+            return false;
+        };
+        text_at = quoted.then(|| next.inside(words[k], 0)).flatten();
+        start = if text_at.is_some() { k } else { k + 1 };
+    }
+    for part in rest {
+        // Several words of a guard may stand inside one quoted text, in
+        // their order.
+        if let Some(from) = text_at
+            && start < words.len()
+        {
+            if quoted && let Some(further) = part.inside(words[start], from) {
+                text_at = Some(further);
+                continue;
+            }
+            start += 1;
+        }
+        let at =
+            (start..words.len()).find(|&k| !taken[k] && part.takes(words[k], given, edge, quoted));
+        let Some(at) = at else {
+            return false;
+        };
+        text_at = quoted.then(|| part.inside(words[at], 0)).flatten();
+        start = if text_at.is_some() { at } else { at + 1 };
+    }
+    true
+}
+
+/// Whether it can be a subcommand's name: it opens with a letter and is no
+/// path.
+fn is_name(wanted: &Wanted) -> bool {
+    !wanted.file
+        && wanted.text.starts_with(|c: char| c.is_ascii_alphabetic())
+        && !wanted.text.contains('/')
+}
+
+/// Whether `word` sets a variable for the command after it (`ENV=prod`).
+fn assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(super::line::in_word)
+    })
+}
+
+/// A program's name without its folder and, on Windows, its ending.
+fn program(word: Word<'_>) -> Word<'_> {
+    let name = word.text.rsplit('/').next().unwrap_or(word.text);
+    Word::plain(name.strip_suffix(".exe").unwrap_or(name))
+}
