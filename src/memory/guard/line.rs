@@ -287,6 +287,12 @@ impl<'a> Lexer<'a> {
                 }
                 "\\" => self.backslash(),
                 "'" | "\"" => self.quote(next),
+                // `$'…'` has escapes of its own, and `$"…"` is `"…"`.
+                "$" if !self.placeholders && self.rest().starts_with('\'') => {
+                    self.at += "'".len();
+                    self.escaped_quote();
+                }
+                "$" if !self.placeholders && self.rest().starts_with('"') => {}
                 _ => self.word.push_str(next),
             }
         }
@@ -409,6 +415,30 @@ impl<'a> Lexer<'a> {
                 self.word.push_str(next);
             }
         }
+    }
+
+    /// Reads on to the end of `$'…'`, where a backslash escapes whatever
+    /// follows it, a quote too. An escape that stands for white space parts
+    /// words in the text as that does; any other stays as written.
+    fn escaped_quote(&mut self) {
+        self.quoted = true;
+        while let Some(next) = self.next() {
+            match next {
+                "'" => return,
+                "\\" => match self.next().unwrap_or_default() {
+                    "n" => self.word.push('\n'),
+                    "r" => self.word.push('\r'),
+                    "t" => self.word.push('\t'),
+                    kept @ ("'" | "\"" | "\\" | "?") => self.word.push_str(kept),
+                    other => {
+                        self.word.push('\\');
+                        self.word.push_str(other);
+                    }
+                },
+                _ => self.word.push_str(next),
+            }
+        }
+        self.cut_off = Some(CutOff::Quote);
     }
 
     fn operate(&mut self, operator: &'static str) {
