@@ -53,13 +53,23 @@ fn a_line_reads_as_the_commands_it_runs() {
         ),
         (
             "make >> log 2>/dev/null",
-            &["make·>·[log]·2·>·[/dev/null]", "edit·log"],
+            &["make·>·[log]·>·[/dev/null]", "edit·log"],
         ),
+        ("make &> a 2>| b", &["make·>·[a]·>·[b]", "edit·a", "edit·b"]),
+        ("make >& a <> b", &["make·>·[a]·<·[b]", "edit·a", "edit·b"]),
+        ("make 2>&1 >&- | tee 2", &["make·>&1·>&-", "| tee·2"]),
+        ("echo a2>b", &["echo·a2·>·[b]", "edit·b"]),
+        ("sql <<< 'DROP a'", &["sql·<·DROP a"]),
+        // An operator in quotes is a word, and a pipe goes on over a line's end.
+        ("grep '|' a \\; b", &["grep·|·a·;·b"]),
+        ("(a)|\nb |& c", &["a", "| b", "| c"]),
+        ("diff <(ls a) b", &["diff", "ls·a", "b"]),
+        ("git \\\n push 'a' \"b\\\nc\"", &["git·push·a·bc"]),
         // A here-document's body is text.
         ("cat <<'E' > a\nrm b\nE\nls", &["cat·>·[a]", "edit·a", "ls"]),
         ("tee a <<-E\n\trm b\n\tE", &["tee·a"]),
         ("tee a <<E\nrm b", &["tee·a"]),
-        ("a <<E\n\n\nEND\n  E x", &["a", "x"]),
+        ("a <<E\n E\nE x\n\nE\nb", &["a", "b"]),
         // A line cut off reads to its end.
         ("mail send ana it's late", &["mail·send·ana·its late"]),
         (r"git push \", &[r"git·push·\"]),
