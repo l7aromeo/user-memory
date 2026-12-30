@@ -5,9 +5,12 @@
 use super::seen::Seen;
 use std::sync::OnceLock;
 
-/// The characters that end a word outside quotes and stand for an operator:
-/// a chain, a pipe, a subshell or a redirection.
-const OPERATORS: &str = "();<>|&\n";
+/// The shell's operators, the longer of two that begin alike first. `<<-`
+/// and `<<` open a here-document, whose body is no command.
+const OPERATORS: [&str; 26] = [
+    "&>>", "<<<", "<<-", "&>", "&&", "||", "|&", ";;", "<<", "<>", "<&", "<(", ">>", ">|", ">&",
+    ">(", "&", "|", ";", "\n", "(", ")", "<", ">", "\r\n", "\\\n",
+];
 
 /// The shell's own words before a command, as in `if git push; then`.
 const KEYWORDS: [&str; 11] = [
@@ -34,9 +37,13 @@ impl<'a> Word<'a> {
     }
 }
 
-/// See [`Word::is_flag`].
+/// See [`Word::is_flag`]. A placeholder opens as a redirection does and is
+/// neither.
 pub(super) fn is_flag(text: &str) -> bool {
-    matches!(text, "<" | ">") || text.len() > 1 && text.starts_with('-')
+    matches!(text, "<" | ">")
+        || text.starts_with("<&")
+        || text.starts_with(">&")
+        || text.len() > 1 && text.starts_with('-')
 }
 
 /// One command of a line, or the step a redirection amounts to.
@@ -77,15 +84,15 @@ pub(super) enum CutOff {
 /// `> a.txt` is `edit a.txt`, and `< a.txt` is `read a.txt`. A quote nothing
 /// closes runs to the end of the line, so such a step still gets a verdict.
 pub(super) fn of_step(line: &str) -> Vec<Part> {
-    let line = without_here_documents(line).replace("\\\n", " ");
-    parts(lex(&line, false).0, true)
+    parts(Lexer::new(line, false).read(), true)
 }
 
 /// The parts of a guard's text, where a placeholder (`<name>`) belongs to
 /// its word instead of redirecting anything.
 pub(super) fn of_guard(text: &str) -> Result<Vec<Part>, CutOff> {
-    let (tokens, cut_off) = lex(text, true);
-    match cut_off {
+    let mut lexer = Lexer::new(text, true);
+    let tokens = lexer.read();
+    match lexer.cut_off {
         Some(cut_off) => Err(cut_off),
         None => Ok(parts(tokens, false)),
     }
@@ -107,124 +114,251 @@ pub(super) fn in_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// The words and operators of a line. Quotes group and are dropped; a
-/// backslash keeps the character after it, inside double quotes only a
-/// quote or a backslash.
-fn lex(line: &str, placeholders: bool) -> (Vec<String>, Option<CutOff>) {
-    let mut tokens = Vec::new();
-    let mut word = String::new();
-    // An empty pair of quotes is a word too.
-    let mut quoted = false;
-    let mut cut_off = None;
-    let mut at = 0;
-    // The character at `at`, or a placeholder's whole text.
-    let unit = |at: usize| {
-        let rest = &line[at..];
-        let len = if placeholders {
-            placeholder(rest)
-        } else {
-            None
-        };
-        len.or_else(|| rest.chars().next().map(char::len_utf8))
-            .map(|len| &rest[..len])
-    };
-    while let Some(next) = unit(at) {
-        at += next.len();
-        match next {
-            " " | "\t" | "\r" => end(&mut word, &mut quoted, &mut tokens),
-            "\\" => match unit(at) {
-                Some(kept) => {
-                    word.push_str(kept);
-                    at += kept.len();
-                }
-                None => {
-                    word.push('\\');
-                    cut_off = Some(CutOff::Backslash);
-                }
-            },
-            "'" | "\"" => {
-                quoted = true;
-                loop {
-                    let Some(inner) = unit(at) else {
-                        cut_off = Some(CutOff::Quote);
-                        break;
-                    };
-                    at += inner.len();
-                    if inner == next {
-                        break;
-                    }
-                    if inner == "\\" && next == "\"" {
-                        let Some(kept) = unit(at) else {
-                            word.push('\\');
-                            continue;
-                        };
-                        at += kept.len();
-                        if !matches!(kept, "\\" | "\"") {
-                            word.push('\\');
-                        }
-                        word.push_str(kept);
-                    } else {
-                        word.push_str(inner);
-                    }
-                }
-            }
-            _ if OPERATORS.contains(next) => {
-                end(&mut word, &mut quoted, &mut tokens);
-                let mut operator = next.to_owned();
-                while let Some(more) = unit(at).filter(|more| OPERATORS.contains(more)) {
-                    operator.push_str(more);
-                    at += more.len();
-                }
-                tokens.push(operator);
-            }
-            _ => word.push_str(next),
-        }
-    }
-    end(&mut word, &mut quoted, &mut tokens);
-    (tokens, cut_off)
+/// A word or an operator of a line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Token {
+    Word(String),
+    Operator(&'static str),
 }
 
-/// Ends the word being read, if there is one.
-fn end(word: &mut String, quoted: &mut bool, tokens: &mut Vec<String>) {
-    if std::mem::take(quoted) || !word.is_empty() {
-        tokens.push(std::mem::take(word));
+/// Splits a line as a shell does. Quotes group and are dropped; a backslash
+/// keeps the character after it, inside double quotes only a quote or a
+/// backslash.
+struct Lexer<'a> {
+    line: &'a str,
+    at: usize,
+    placeholders: bool,
+    tokens: Vec<Token>,
+    word: String,
+    /// Whether `word` has quotes, which make even an empty one a word.
+    quoted: bool,
+    /// The here-documents opened on this line: each one's delimiter, and
+    /// whether its lines drop their leading tabs (`<<-`).
+    opened: Vec<(String, bool)>,
+    cut_off: Option<CutOff>,
+}
+
+impl<'a> Lexer<'a> {
+    fn new(line: &'a str, placeholders: bool) -> Self {
+        Self {
+            line,
+            at: 0,
+            placeholders,
+            tokens: Vec::new(),
+            word: String::new(),
+            quoted: false,
+            opened: Vec::new(),
+            cut_off: None,
+        }
     }
+
+    fn rest(&self) -> &'a str {
+        &self.line[self.at..]
+    }
+
+    /// Takes the next character, or a placeholder's whole text.
+    fn next(&mut self) -> Option<&'a str> {
+        let rest = self.rest();
+        let placeholder = self.placeholders.then(|| placeholder(rest)).flatten();
+        let len = placeholder.or_else(|| rest.chars().next().map(char::len_utf8))?;
+        self.at += len;
+        Some(&rest[..len])
+    }
+
+    /// Takes the operator that comes next, if one does.
+    fn operator(&mut self) -> Option<&'static str> {
+        let rest = self.rest();
+        if self.placeholders && placeholder(rest).is_some() {
+            return None;
+        }
+        let mut operators = OPERATORS.into_iter();
+        let operator = operators.find(|operator| rest.starts_with(operator))?;
+        self.at += operator.len();
+        Some(operator)
+    }
+
+    fn end_word(&mut self) {
+        if std::mem::take(&mut self.quoted) || !self.word.is_empty() {
+            let word = std::mem::take(&mut self.word);
+            self.tokens.push(Token::Word(word));
+        }
+    }
+
+    fn read(&mut self) -> Vec<Token> {
+        loop {
+            if let Some(operator) = self.operator() {
+                self.operate(operator);
+                continue;
+            }
+            let Some(next) = self.next() else { break };
+            match next {
+                " " | "\t" | "\r" => self.end_word(),
+                "\\" => match self.next() {
+                    Some(kept) => self.word.push_str(kept),
+                    None => {
+                        self.word.push('\\');
+                        self.cut_off = Some(CutOff::Backslash);
+                    }
+                },
+                "'" | "\"" => self.quote(next),
+                _ => self.word.push_str(next),
+            }
+        }
+        self.end_word();
+        std::mem::take(&mut self.tokens)
+    }
+
+    /// Reads on to the quote that closes this one.
+    fn quote(&mut self, quote: &str) {
+        self.quoted = true;
+        loop {
+            let Some(next) = self.next() else {
+                self.cut_off = Some(CutOff::Quote);
+                return;
+            };
+            if next == quote {
+                return;
+            }
+            if next == "\\" && quote == "\"" {
+                let kept = self.next().unwrap_or_default();
+                if kept == "\n" {
+                    continue;
+                }
+                if !matches!(kept, "\\" | "\"") {
+                    self.word.push('\\');
+                }
+                self.word.push_str(kept);
+            } else {
+                self.word.push_str(next);
+            }
+        }
+    }
+
+    fn operate(&mut self, operator: &'static str) {
+        match operator {
+            // The line goes on, as if it had not ended.
+            "\\\n" => return,
+            "<<" | "<<-" => {
+                self.end_word();
+                self.here_document(operator == "<<-");
+                return;
+            }
+            _ => {}
+        }
+        // The number of what is redirected: the 2 of `2> a.txt`.
+        let number = !self.quoted && self.word.chars().all(|c| c.is_ascii_digit());
+        if is_redirection(operator) && number {
+            self.word.clear();
+        }
+        self.end_word();
+        self.tokens.push(Token::Operator(operator));
+        if operator.ends_with('\n') {
+            for (delimiter, tabs) in std::mem::take(&mut self.opened) {
+                self.at += here_body(self.rest(), &delimiter, tabs);
+            }
+        }
+    }
+
+    /// Notes the here-document whose delimiter comes next.
+    fn here_document(&mut self, tabs: bool) {
+        let rest = self.rest().trim_start_matches([' ', '\t']);
+        self.at = self.line.len() - rest.len();
+        let mut inner = Self::new(rest, false);
+        let ended = |rest: &str| {
+            rest.starts_with(char::is_whitespace)
+                || OPERATORS.iter().any(|operator| rest.starts_with(operator))
+        };
+        while !inner.rest().is_empty() && !ended(inner.rest()) {
+            match inner.next() {
+                Some(quote @ ("'" | "\"")) => inner.quote(quote),
+                Some("\\") | None => {}
+                Some(next) => inner.word.push_str(next),
+            }
+        }
+        self.at += inner.at;
+        if !inner.word.is_empty() {
+            self.opened.push((inner.word, tabs));
+        }
+    }
+}
+
+/// Whether the word after `operator` is a file, a number or a text rather
+/// than a command (`<(` runs one).
+fn is_redirection(operator: &str) -> bool {
+    operator.contains(['<', '>']) && !operator.ends_with('(')
+}
+
+/// How long the body of a here-document is that `text` opens with, up to and
+/// with the line that is `delimiter` alone; all of `text` when no line is.
+fn here_body(text: &str, delimiter: &str, tabs: bool) -> usize {
+    let mut len = 0;
+    for line in text.split_inclusive('\n') {
+        len += line.len();
+        let line = line.trim_end_matches(['\n', '\r']);
+        let line = if tabs {
+            line.trim_start_matches('\t')
+        } else {
+            line
+        };
+        if line == delimiter {
+            break;
+        }
+    }
+    len
 }
 
 /// The parts of a line, each command's words with its redirections among
 /// them and a long option split from its value. With `changes`, the step
 /// each redirection amounts to follows its command.
-fn parts(tokens: Vec<String>, changes: bool) -> Vec<Part> {
+fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut part = Part::default();
     let mut files: Vec<(&str, String)> = Vec::new();
-    // What the next word is the file of: a step's first word, or `text` for
-    // a here-document.
-    let mut redirects: Option<&str> = None;
+    // What the next word is to the operator before it: the kind of step on
+    // that file, or the number it copies or closes.
+    let mut redirects: Option<&'static str> = None;
     for token in tokens {
-        let operator = !token.is_empty() && token.chars().all(|c| OPERATORS.contains(c));
-        if operator && (!token.contains(['<', '>']) || token.contains(['(', ')'])) {
-            finish(&mut part, &mut files, changes, &mut parts);
-            part.piped = token.trim_matches('\n') == "|";
-            redirects = None;
-        } else if operator && !token.contains('&') {
-            redirects = Some(match token.as_str() {
-                ">" | ">>" => "edit",
-                "<" => "read",
-                _ => "text",
-            });
-            let sign = token.chars().take(1).collect();
-            part.words.push((sign, false));
-        } else if let Some(kind) = redirects.take() {
-            if kind != "text" {
-                files.push((kind, token.clone()));
+        let word = match token {
+            Token::Operator(operator) if is_redirection(operator) => {
+                let sign = if operator.contains('<') { "<" } else { ">" };
+                redirects = match operator {
+                    "<" => Some("read"),
+                    ">&" | "<&" => Some(operator),
+                    // The word after it is text the command reads.
+                    "<<<" => None,
+                    _ => Some("edit"),
+                };
+                part.words.push((sign.to_owned(), false));
+                continue;
             }
-            part.words.push((token, true));
-        } else if let Some((flag, value)) = long_option(&token) {
-            part.words.push((flag.to_owned(), false));
-            part.words.push((value.to_owned(), false));
-        } else {
-            part.words.push((token, false));
+            Token::Operator(operator) => {
+                // A pipe goes on over the end of a line.
+                let waits = part.piped && part.words.is_empty() && operator.ends_with('\n');
+                finish(&mut part, &mut files, changes, &mut parts);
+                part.piped = waits || matches!(operator, "|" | "|&");
+                redirects = None;
+                continue;
+            }
+            Token::Word(word) => word,
+        };
+        match redirects.take() {
+            // `2>&1` names no file: the sign takes its number.
+            Some(sign @ (">&" | "<&")) if word.chars().all(|c| c.is_ascii_digit() || c == '-') => {
+                part.words.pop();
+                part.words.push((format!("{sign}{word}"), false));
+            }
+            Some(kind) => {
+                let kind = if kind == "read" { kind } else { "edit" };
+                files.push((kind, word.clone()));
+                part.words.push((word, true));
+            }
+            None => match long_option(&word) {
+                Some((flag, value)) => {
+                    part.words.push((flag.to_owned(), false));
+                    part.words.push((value.to_owned(), false));
+                }
+                None => part.words.push((word, false)),
+            },
         }
     }
     finish(&mut part, &mut files, changes, &mut parts);
@@ -263,57 +397,4 @@ fn long_option(token: &str) -> Option<(&str, &str)> {
         && !flag.contains(char::is_whitespace)
         && !value.is_empty())
     .then_some((flag, value))
-}
-
-/// The line without the bodies of its here-documents, which are text a
-/// command reads.
-fn without_here_documents(line: &str) -> String {
-    let mut kept = String::with_capacity(line.len());
-    let mut at = 0;
-    while let Some(found) = line[at..].find("<<") {
-        kept.push_str(&line[at..at + found]);
-        at += found;
-        if let Some((rest, after)) = here_document(line, at) {
-            kept.push_str(rest);
-            kept.push('\n');
-            at = after;
-        } else {
-            kept.push('<');
-            at += 1;
-        }
-    }
-    kept.push_str(&line[at..]);
-    kept
-}
-
-/// What follows the delimiter of the here-document opened at `at` on its
-/// line, and where the line goes on after the body.
-fn here_document(line: &str, at: usize) -> Option<(&str, usize)> {
-    let opened = &line[at + "<<".len()..];
-    let opened = opened.strip_prefix('-').unwrap_or(opened).trim_start();
-    let quote = opened.chars().next().filter(|c| matches!(c, '\'' | '"'));
-    let opened = &opened[quote.map_or(0, char::len_utf8)..];
-    let len = opened.find(|c| !in_word(c)).unwrap_or(opened.len());
-    let (delimiter, rest) = opened.split_at(len);
-    if delimiter.is_empty() {
-        return None;
-    }
-    let rest = match quote {
-        Some(quote) => rest.strip_prefix(quote)?,
-        None => rest,
-    };
-    let (rest, body) = rest.split_once('\n')?;
-    let start = line.len() - body.len();
-    let mut from = 0;
-    while let Some(line_end) = body[from..].find('\n') {
-        let next = &body[from + line_end..];
-        let text = next.trim_start();
-        from = body.len() - text.len();
-        if let Some(after) = text.strip_prefix(delimiter)
-            && after.chars().next().is_none_or(char::is_whitespace)
-        {
-            return Some((rest, start + body.len() - after.len()));
-        }
-    }
-    Some((rest, line.len()))
 }
