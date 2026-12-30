@@ -65,6 +65,8 @@
     {"name": "an accent in what makes a step fine", "step": "send mail", "unless": ["café"], "holds": ["send mail b"], "passes": ["send mail a café"], "breaks": ["send mail cafe"], "fine": ["send mail café"]},
     {"name": "a folder with the other system's separator", "step": "edit src/legacy", "holds": ["edit src/legacy/a.js"], "passes": ["edit src/app.js", "edit docs/legacy.md"], "breaks": ["edit src\\legacy\\a.js", "edit C:\\app\\src\\legacy\\a.js", "edit \"C:\\my app\\src\\legacy\\a.js\"", "echo x > src\\legacy\\b.js"], "fine": ["edit src\\legacy2\\a.js", "edit legacy\\src\\a.js"]},
     {"name": "a guard with the other system's separator", "step": "edit src\\legacy", "holds": ["edit src\\legacy\\a.js"], "passes": ["edit src\\app.js"], "breaks": ["edit src/legacy/a.js"], "fine": ["edit src/legacy2/a", "edit src/new/legacy"]},
-    {"name": "a path kept from an earlier step, written the other way", "step": "edit <path>", "after": ["read <path>"], "holds": ["edit a/b.md"], "passes": ["read a/b.md; edit a/b.md"], "breaks": [["read a/c.md", "edit a\\b.md"]], "fine": [["read a/b.md", "edit a\\b.md"], ["read a\\b.md", "edit a/b.md"]]}
+    {"name": "a path kept from an earlier step, written the other way", "step": "edit <path>", "after": ["read <path>"], "holds": ["edit a/b.md"], "passes": ["read a/b.md; edit a/b.md"], "breaks": [["read a/c.md", "edit a\\b.md"]], "fine": [["read a/b.md", "edit a\\b.md"], ["read a\\b.md", "edit a/b.md"]]},
+    {"name": "a sign on the letter before a word", "step": "send สัญญา", "holds": ["send สัญญา"], "passes": ["send ดู"], "breaks": ["send ที่สัญญา", "send กรุณาดูสัญญานี้", "send ดูกสัญญานี้"], "fine": ["send สัญญ", "send สัญญาู"]},
+    {"name": "a sign before a word, in a script with spaces", "step": "send नमक", "holds": ["send \"नमक a\""], "passes": ["send a"], "breaks": ["send \"a नमक\""], "fine": ["send \"कीनमक a\"", "send \"नमकी a\""]}
   ]
 }

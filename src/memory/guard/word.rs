@@ -1,6 +1,6 @@
 //! One word of a guard against one word of a step.
 
-use super::line::{Role, Word, goes_on, in_word, is_flag, is_text, placeholder};
+use super::line::{Role, Word, goes_on, in_word, is_flag, is_one_word, is_text, placeholder};
 use super::seen::{self, folded};
 use std::str::Chars;
 
@@ -395,7 +395,7 @@ fn find_word(within: &str, text: &str, start: usize) -> Option<usize> {
     let (first, last) = (text.chars().next(), text.chars().next_back());
     places(&within[start..])
         .map(|at| start + at)
-        .filter(|&at| !goes_on(first, within[..at].chars().next_back()))
+        .filter(|&at| !is_one_word(first, within[..at].chars().next_back()))
         .find_map(|at| {
             let end = after(within, at, text, true)?;
             (!goes_on(last, within[end..].chars().next())).then_some(end)

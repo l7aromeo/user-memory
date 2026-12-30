@@ -15,8 +15,8 @@ const MIN_BITS: usize = 1 << 11;
 /// The bits kept for each byte of a command's words, between those two.
 const BITS_PER_BYTE: usize = 16;
 
-/// The runs of two and of three bytes in a command's folded words. Two runs may share a bit, so a hit says "maybe" and a miss
-/// says "no".
+/// The runs of two and of three bytes in a command's folded words. Two runs
+/// may share a bit, so a hit says "maybe" and a miss says "no".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Seen(Vec<u64>);
 
