@@ -84,6 +84,13 @@ fn a_line_reads_as_the_commands_it_runs() {
         ("(a)|\nb |& c", &["a", "| b", "| c"]),
         ("diff <(ls a) b", &["ls·a", "diff·$·b"]),
         ("git \\\n push 'a' \"b\\\nc\"", &["git·push·a·bc"]),
+        // A backslash keeps only what a shell would act on.
+        (
+            r"rm .\notes.txt C:\Users\me\",
+            &[r"rm·.\notes.txt·C:\Users\me\"],
+        ),
+        (r"\git a\ b \$\(c\) \`d \\e", &[r"\git·a b·$(c)·`d·\e"]),
+        (r"rm .\a\ -r", &[r"rm·.\a\·-r"]),
         // A comment is no command, and a name that opens with its mark no
         // comment.
         ("ls # don't git push\nrm a", &["ls", "rm·a"]),

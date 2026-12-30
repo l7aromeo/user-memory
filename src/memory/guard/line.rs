@@ -132,9 +132,8 @@ const MAX_NESTING: usize = 16;
 /// Stands in a command's words for what a substitution outside quotes gives.
 const GIVEN: char = '$';
 
-/// Splits a line as a shell does. Quotes group and are dropped; a backslash
-/// keeps the character after it, inside double quotes only a quote or a
-/// backslash.
+/// Splits a line as a shell does. Quotes group and are dropped; inside
+/// double quotes a backslash keeps only a quote or a backslash.
 struct Lexer<'a> {
     line: &'a str,
     at: usize,
@@ -248,13 +247,7 @@ impl<'a> Lexer<'a> {
                     let line = self.rest().split('\n').next().unwrap_or_default();
                     self.at += line.len();
                 }
-                "\\" => match self.next() {
-                    Some(kept) => self.word.push_str(kept),
-                    None => {
-                        self.word.push('\\');
-                        self.cut_off = Some(CutOff::Backslash);
-                    }
-                },
+                "\\" => self.backslash(),
                 "'" | "\"" => self.quote(next),
                 _ => self.word.push_str(next),
             }
@@ -324,6 +317,27 @@ impl<'a> Lexer<'a> {
         }
         source.push_str(&self.line[from..self.at]);
         source
+    }
+
+    /// Takes a backslash outside quotes. It keeps what the shell would
+    /// otherwise act on as a plain character. Before any other it stays: a
+    /// shell drops it there, but in `.\\notes.txt` it parts the names of a
+    /// Windows path.
+    fn backslash(&mut self) {
+        let acts = |c: char| c.is_whitespace() || "'\"\\`$#();<>|&".contains(c);
+        // The end of a Windows path, not a space in its last name.
+        let ends_path = |c: char| c.is_whitespace() && self.word.contains('\\');
+        match self.rest().chars().next() {
+            Some(c) if acts(c) && !ends_path(c) => {
+                let kept = self.next().unwrap_or_default();
+                self.word.push_str(kept);
+            }
+            Some(_) => self.word.push('\\'),
+            None => {
+                self.word.push('\\');
+                self.cut_off = Some(CutOff::Backslash);
+            }
+        }
     }
 
     /// Reads on to the quote that closes this one.

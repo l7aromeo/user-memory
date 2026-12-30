@@ -4,7 +4,7 @@
 //! `yq -i .x a.yaml` are two.
 
 use super::line::{Word, in_word};
-use super::word::{Given, JOINTS, Wanted, glued};
+use super::word::{FOLDERS, Given, JOINTS, Wanted, glued};
 use super::{Settled, Step};
 use std::collections::BTreeSet;
 
@@ -36,7 +36,12 @@ impl Settled {
                 kind.push(match own {
                     Some(wanted) => named_as(&wanted.text, word.text),
                     None if word.is_flag() => word.text.to_owned(),
-                    None if k == 0 => word.text.rsplit('/').next().unwrap_or_default().to_owned(),
+                    None if k == 0 => word
+                        .text
+                        .rsplit(FOLDERS)
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned(),
                     None if !word.file && is_name(word.text) => word.text.to_owned(),
                     None => LEFT_OUT.to_owned(),
                 });
@@ -79,8 +84,8 @@ impl Settled {
 /// whole name it is a piece of, so `cat .env.example` is not `cat .env`.
 fn named_as(wanted: &str, word: &str) -> String {
     let (wanted, word) = (
-        wanted.trim_end_matches('/').to_lowercase(),
-        word.trim_end_matches('/').to_lowercase(),
+        wanted.trim_end_matches(FOLDERS).to_lowercase(),
+        word.trim_end_matches(FOLDERS).to_lowercase(),
     );
     let whole = word.match_indices(&wanted).any(|(at, _)| {
         let (before, after) = (&word[..at], &word[at + wanted.len()..]);
