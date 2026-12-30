@@ -19,10 +19,6 @@ pub(crate) enum Edge {
     Whole,
 }
 
-impl Edge {
-    pub(crate) const ALL: [Self; 3] = [Self::Dot, Self::Joint, Self::Whole];
-}
-
 /// The text each placeholder stands for in a step, by its name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Given(Vec<(String, String)>);

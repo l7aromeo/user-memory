@@ -245,3 +245,131 @@ fn a_step_taken_earlier_makes_the_next_fine_for_the_same_thing_only() {
         assert_eq!(settled.breaks(&update, &taken), breaks, "{earlier:?}");
     }
 }
+
+// The order is pinned by entries that two readings fit: the first of them is
+// taken, and the other is one of the readings after it.
+#[test]
+fn each_reading_is_there_for_a_guard_that_needs_it_and_keeps_its_place() {
+    let plain = Reading::PLAIN;
+    let (loose, quoted_clears, first, quoted) = (true, true, true, true);
+    let edge = Edge::Joint;
+    let order = [
+        plain,
+        Reading {
+            quoted_clears,
+            ..plain
+        },
+        Reading { first, ..plain },
+        Reading { edge, ..plain },
+        Reading { loose, ..plain },
+        Reading {
+            loose,
+            quoted_clears,
+            ..plain
+        },
+        Reading {
+            loose,
+            first,
+            ..plain
+        },
+        Reading { quoted, ..plain },
+    ];
+    let star = |reading: Reading| Reading {
+        star: true,
+        ..reading
+    };
+    let alone = [order[2], order[0], order[3], order[7]];
+    for (step, unless, readings) in [
+        ("git push", &[][..], order.to_vec()),
+        ("db", &["ls"], order.to_vec()),
+        ("db", &[], alone.to_vec()),
+        (
+            "a b*",
+            &[],
+            order.map(star).into_iter().chain(order).collect(),
+        ),
+        (
+            "db",
+            &["ls*"],
+            order.map(star).into_iter().chain(order).collect(),
+        ),
+        (
+            "db*",
+            &[],
+            alone.map(star).into_iter().chain(alone).collect(),
+        ),
+    ] {
+        let entry = entry(step, unless, &[], &[]);
+        assert_eq!(Reading::all(&entry).unwrap(), readings, "{step} {unless:?}");
+    }
+    for (needed, entry) in [
+        (
+            order[0],
+            entry("git push", &[], &["sudo git push"], &["git stash push"]),
+        ),
+        (
+            order[1],
+            entry(
+                "db-live",
+                &["SELECT"],
+                &["sql -h db-live 'DROP a'"],
+                &["sql -h db-live 'SELECT 1'"],
+            ),
+        ),
+        (
+            order[2],
+            entry("tar out", &[], &["tar out"], &["xargs tar out"]),
+        ),
+        (
+            order[3],
+            entry("cat .env", &[], &["cat .env"], &["cat .env.example"]),
+        ),
+        (
+            order[4],
+            entry("aws delete", &[], &["aws s3 delete a"], &["aws s3 list"]),
+        ),
+        (
+            order[5],
+            entry(
+                "sql UPDATE",
+                &["FOR"],
+                &["sql a 'UPDATE b SET c = 1'"],
+                &["sql a 'SELECT 1 FOR UPDATE'"],
+            ),
+        ),
+        (
+            order[6],
+            entry(
+                "mpirun sim.py",
+                &[],
+                &["mpirun python sim.py"],
+                &["srun mpirun python sim.py"],
+            ),
+        ),
+        (
+            order[7],
+            entry(
+                "DROP TABLE",
+                &[],
+                &["sql a 'DROP TABLE b'"],
+                &["sql a 'SELECT 1'"],
+            ),
+        ),
+        (
+            star(order[0]),
+            entry("add *.ipynb", &[], &["git add a.ipynb"], &["git add a.py"]),
+        ),
+        (
+            order[0],
+            entry("rm data/0*", &[], &["rm data/0*"], &["rm data/07"]),
+        ),
+        (order[2], entry("npm", &[], &["npm test"], &["which npm"])),
+        (
+            order[0],
+            entry("npm", &[], &["sudo npm test"], &["pnpm test"]),
+        ),
+    ] {
+        let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+        assert_eq!(settled.reading, needed, "{}", entry.step);
+    }
+}
