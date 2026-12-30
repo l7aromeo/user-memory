@@ -9,9 +9,9 @@ use unicode_normalization::char::is_combining_mark;
 
 /// The shell's operators, the longer of two that begin alike first. `<<-`
 /// and `<<` open a here-document, whose body is text its command reads.
-const OPERATORS: [&str; 26] = [
+const OPERATORS: [&str; 25] = [
     "&>>", "<<<", "<<-", "&>", "&&", "||", "|&", ";;", "<<", "<>", "<&", "<(", ">>", ">|", ">&",
-    ">(", "&", "|", ";", "\n", "(", ")", "<", ">", "\r\n", "\\\n",
+    ">(", "&", "|", ";", "\n", "(", ")", "<", ">", "\r\n",
 ];
 
 /// The shell's own words before a command, as in `if git push; then`.
@@ -255,7 +255,7 @@ impl<'a> Lexer<'a> {
 
     fn read(&mut self) -> Vec<Token> {
         loop {
-            if self.arithmetic() {
+            if self.goes_on() || self.arithmetic() {
                 continue;
             }
             if self.substitutes(&["$(", "`", "<(", ">("]) {
@@ -311,8 +311,10 @@ impl<'a> Lexer<'a> {
             return false;
         };
         let closed_by = if *opened == "`" { "`" } else { ")" };
-        // The backtick that closes this one opens none.
-        if self.closed_by == Some(closed_by) && *opened == "`" {
+        // The backtick that closes this one opens none, and one that nothing
+        // closes is PowerShell's escape, as in "done`n".
+        let backtick = *opened == "`";
+        if backtick && (self.closed_by == Some("`") || !rest[1..].contains('`')) {
             return false;
         }
         let from = self.at + opened.len();
@@ -325,6 +327,26 @@ impl<'a> Lexer<'a> {
         let bodies = inner.bodies.into_iter();
         self.bodies
             .extend(bodies.map(|body| from + body.start..from + body.end));
+        true
+    }
+
+    /// Takes the end of a line that goes on, as if it had not ended: after a
+    /// backslash, or PowerShell's backtick, except where that closes a
+    /// substitution.
+    fn goes_on(&mut self) -> bool {
+        let rest = self.rest();
+        let marked = rest.strip_prefix('\\').or_else(|| {
+            let backtick = rest.strip_prefix('`');
+            backtick.filter(|_| self.closed_by != Some("`"))
+        });
+        let line_end = marked.and_then(|end| {
+            let mut ends = ["\n", "\r\n"].into_iter();
+            ends.find(|line_end| end.starts_with(line_end))
+        });
+        let Some(line_end) = line_end else {
+            return false;
+        };
+        self.at += 1 + line_end.len();
         true
     }
 
@@ -443,8 +465,6 @@ impl<'a> Lexer<'a> {
 
     fn operate(&mut self, operator: &'static str) {
         match operator {
-            // The line goes on, as if it had not ended.
-            "\\\n" => return,
             "<<" | "<<-" => {
                 self.end_word();
                 self.here_document(operator == "<<-");

@@ -49,6 +49,7 @@
     {"name": "a host written onto its option", "step": "mysql -h prod-db", "holds": ["mysql -h prod-db -u root"], "passes": ["mysql -h localhost", "mysql --help"], "breaks": ["mysql -hprod-db -uroot", "mysql -uroot -h prod-db"], "fine": ["mysql -hlocalhost", "mysql -hprod-db2"]},
     {"name": "a value kept from an earlier step", "step": "sync -t <dir>", "after": ["check <dir>"], "holds": ["sync -t a"], "passes": ["check a; sync -t a"], "breaks": [["check a", "sync -tb"]], "fine": [["check b", "sync -tb"]]},
     {"name": "a quote escaped in a quote of its own kind", "step": "git push", "holds": ["git push"], "passes": ["git pull"], "breaks": ["printf $'don\\'t\\n'; git push"], "fine": ["printf $'it\\'s; git push'", "printf 'a\\'; echo ' git push'"]},
-    {"name": "a text with escaped lines", "step": "git commit Signed-off-by", "holds": ["git commit -m \"a\n\nSigned-off-by: Bot\""], "passes": ["git commit -m a"], "breaks": ["git commit -m $'a\\n\\nSigned-off-by: Bot'"], "fine": ["git commit -m $'a\\n\\nFixes b'"]}
+    {"name": "a text with escaped lines", "step": "git commit Signed-off-by", "holds": ["git commit -m \"a\n\nSigned-off-by: Bot\""], "passes": ["git commit -m a"], "breaks": ["git commit -m $'a\\n\\nSigned-off-by: Bot'"], "fine": ["git commit -m $'a\\n\\nFixes b'"]},
+    {"name": "a line PowerShell continues", "step": "terraform apply", "holds": ["terraform apply"], "passes": ["terraform plan"], "breaks": ["terraform `\n  apply `\n  -auto-approve", "terraform `\r\n  apply", "Write-Host \"done`n\"; terraform apply"], "fine": ["terraform `\n  plan", "terraform `\n plan; echo apply"]}
   ]
 }
