@@ -23,7 +23,7 @@ fn read(line: &str) -> Vec<String> {
         let words = part.words().chain(part.documents());
         let words = words.map(|word| match word.role {
             Role::Own => word.text.to_owned(),
-            Role::File => format!("[{}]", word.text),
+            Role::Input | Role::Output => format!("[{}]", word.text),
             Role::Document => format!("{{{}}}", word.text),
         });
         let words: Vec<String> = words.collect();

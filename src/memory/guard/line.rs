@@ -24,8 +24,10 @@ const KEYWORDS: [&str; 11] = [
 pub(crate) enum Role {
     /// It stands among the command's own words.
     Own,
-    /// A redirection names it: the `a.txt` of `> a.txt`.
-    File,
+    /// It is read into the command: the `a.txt` of `< a.txt`.
+    Input,
+    /// The command writes it: the `a.txt` of `> a.txt`.
+    Output,
     /// It is a here-document's body.
     Document,
 }
@@ -646,7 +648,12 @@ fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
                     words: vec![(kind.to_owned(), Role::Own), (word.clone(), Role::Own)],
                     ..Part::default()
                 });
-                words.push((word, Role::File));
+                let role = if kind == "read" {
+                    Role::Input
+                } else {
+                    Role::Output
+                };
+                words.push((word, role));
             }
             None => match long_option(&word) {
                 Some((flag, value)) => {
