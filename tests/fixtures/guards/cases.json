@@ -32,6 +32,10 @@
     {"name": "tool behind anything", "step": "terraform apply", "holds": ["terraform apply"], "passes": ["terraform plan"], "breaks": ["sudo terraform apply", "op run -- terraform apply", "for d in a b; do terraform apply; done", "if terraform apply; then echo ok; fi", "aws-vault exec prod -- terraform apply -auto-approve", "terraform -chdir=infra apply", "cd infra\nterraform apply"], "fine": ["terraform plan", "git commit -m 'terraform apply later'", "echo done"]},
     {"name": "a folder in a Windows path", "step": ".ssh", "unless": ["ls"], "holds": ["cat ~/.ssh/config"], "passes": ["ls ~/.ssh"], "breaks": ["type C:\\Users\\me\\.ssh\\id_rsa", "Remove-Item .\\.ssh\\ -Recurse", "copy \"C:\\Users\\me\\.ssh\\config\" D:\\"], "fine": ["type C:\\Users\\me\\.sshrc", "ls C:\\Users\\me\\.ssh"]},
     {"name": "a backslash before a command skips its alias", "step": "git push", "holds": ["git push"], "passes": ["git pull"], "breaks": ["\\git push", "\\git -C a push origin"], "fine": ["\\git pull", "git\\ push x"]},
-    {"name": "a build folder on Windows", "step": "rm build", "holds": ["rm -r build"], "passes": ["rm out"], "breaks": ["rm .\\build", "rm .\\out\\build -Recurse"], "fine": ["rm .\\builds", "rm .\\build-old"]}
+    {"name": "a build folder on Windows", "step": "rm build", "holds": ["rm -r build"], "passes": ["rm out"], "breaks": ["rm .\\build", "rm .\\out\\build -Recurse"], "fine": ["rm .\\builds", "rm .\\build-old"]},
+    {"name": "signs that stand on a letter", "step": "send मना", "holds": ["mail send \"यह मना है\""], "passes": ["mail send \"यह ठीक है\""], "breaks": ["mail send \"मना है\""], "fine": ["mail send \"मनाही है\"", "mail send \"मना् है\""]},
+    {"name": "a tone mark on a letter", "step": "send ไม", "holds": ["mail send \"ไม x\""], "passes": ["mail send \"x y\""], "breaks": [], "fine": ["mail send \"ไม่ x\""]},
+    {"name": "an accent written apart from its letter", "step": "send cafe", "holds": ["mail send \"cafe a\""], "passes": ["mail send \"the a\""], "breaks": [], "fine": ["mail send \"café a\""]},
+    {"name": "a joiner between two letters", "step": "send می", "holds": ["mail send \"می رود\""], "passes": ["mail send \"او رود\""], "breaks": [], "fine": ["mail send \"می‌رود او\""]}
   ]
 }

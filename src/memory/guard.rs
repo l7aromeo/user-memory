@@ -7,7 +7,7 @@
 //! names are joined into one word ([`word`]).
 //!
 //! `tests/guards.rs` compiles this module from its own files, so it uses
-//! only std, serde and its own parts.
+//! only std, dependencies and its own parts.
 
 mod find;
 mod kind;

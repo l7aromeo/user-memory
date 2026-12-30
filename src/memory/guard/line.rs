@@ -5,6 +5,7 @@
 use super::seen::Seen;
 use std::ops::Range;
 use std::sync::OnceLock;
+use unicode_normalization::char::is_combining_mark;
 
 /// The shell's operators, the longer of two that begin alike first. `<<-`
 /// and `<<` open a here-document, whose body is no command.
@@ -110,9 +111,12 @@ pub(super) fn placeholder(text: &str) -> Option<usize> {
     .then_some(end + 2)
 }
 
-/// Whether `c` is a letter, a digit or `_`: what a word is made of.
+/// Whether `c` is what a word is made of: a letter, a digit or `_`, a sign
+/// that stands on a letter, such as a vowel's in Hindi or an accent, or a
+/// joiner between two letters.
 pub(super) fn in_word(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
+    c.is_alphanumeric() || c == '_' || is_combining_mark(c) || JOINERS.contains(&c)
 }
 
 /// A word or an operator of a line.
