@@ -23,7 +23,8 @@ pub(crate) use kind::Kind;
 pub(crate) use refuse::{Refusal, advice};
 pub(crate) use word::{Edge, Given};
 
-use line::{Part, Word};
+use find::Texts;
+use line::{Part, Role};
 use serde::Deserialize;
 use word::Wanted;
 
@@ -102,6 +103,10 @@ impl Words {
 pub(crate) struct Settled {
     pub(crate) entry: Entry,
     pub(crate) reading: Reading,
+    /// Here-documents count only for an entry with a `holds` example that
+    /// has its words inside a text. Otherwise a guard on `cat .env` would
+    /// stop every file written with one that names `.env`.
+    texts: Texts,
     words: Words,
 }
 
@@ -118,7 +123,7 @@ impl Settled {
         let mut closest: Option<Vec<usize>> = None;
         let mut fewest: Option<Vec<usize>> = None;
         for reading in Reading::all(entry)? {
-            let settled = Self::read(entry, reading)?;
+            let settled = Self::read(entry, reading, &holds)?;
             let wrong = |steps: &[Step], held: bool| -> Vec<usize> {
                 let steps = steps.iter().enumerate();
                 steps
@@ -149,12 +154,17 @@ impl Settled {
     }
 
     /// The entry in one reading, whatever its examples say.
-    pub(crate) fn read(entry: &Entry, reading: Reading) -> Result<Self, Refusal> {
-        Ok(Self {
+    /// `holds` are its examples to stop, read as steps.
+    pub(crate) fn read(entry: &Entry, reading: Reading, holds: &[Step]) -> Result<Self, Refusal> {
+        let mut settled = Self {
             entry: entry.clone(),
             reading,
+            texts: Texts::None,
             words: Words::read(entry, reading.star)?,
-        })
+        };
+        let outside = holds.iter().all(|step| settled.breaks(step, &[]));
+        settled.texts = if outside { Texts::Quoted } else { Texts::All };
+        Ok(settled)
     }
 
     /// Whether `step` breaks the rule, given what the placeholders of
@@ -170,7 +180,7 @@ impl Settled {
                 }
                 let mut given = Given::default();
                 for (wanted, part) in wanted.iter().zip(span) {
-                    match find::fits(wanted, part, self.reading) {
+                    match find::fits(wanted, part, self.reading, self.texts) {
                         Some(found) => given.add(&found),
                         None => return false,
                     }
@@ -194,7 +204,7 @@ impl Settled {
         after.flat_map(move |after| {
             parts
                 .iter()
-                .filter_map(move |part| find::fits(after, part, self.reading))
+                .filter_map(move |part| find::fits(after, part, self.reading, self.texts))
         })
     }
 
@@ -207,7 +217,10 @@ impl Settled {
         } = self.reading;
         self.words.unless.iter().any(|unless| {
             span.iter().any(|part| {
-                let words: Vec<Word> = part.words().map(|word| Word::plain(word.text)).collect();
+                let mut words = self.texts.words_of(part);
+                for word in words.iter_mut().filter(|word| word.role == Role::File) {
+                    word.role = Role::Own;
+                }
                 let mut given = Given::default();
                 find::follows(unless, &words, &mut given, true, edge, quoted_clears, None)
             })

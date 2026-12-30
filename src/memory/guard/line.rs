@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 use unicode_normalization::char::is_combining_mark;
 
 /// The shell's operators, the longer of two that begin alike first. `<<-`
-/// and `<<` open a here-document, whose body is no command.
+/// and `<<` open a here-document, whose body is text its command reads.
 const OPERATORS: [&str; 26] = [
     "&>>", "<<<", "<<-", "&>", "&&", "||", "|&", ";;", "<<", "<>", "<&", "<(", ">>", ">|", ">&",
     ">(", "&", "|", ";", "\n", "(", ")", "<", ">", "\r\n", "\\\n",
@@ -19,23 +19,36 @@ const KEYWORDS: [&str; 11] = [
     "!", "{", "}", "if", "then", "elif", "else", "while", "until", "do", "time",
 ];
 
+/// What a word is to its command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    /// It stands among the command's own words.
+    Own,
+    /// A redirection names it: the `a.txt` of `> a.txt`.
+    File,
+    /// It is a here-document's body.
+    Document,
+}
+
 /// A word of a step or of a guard, without its quotes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Word<'a> {
     pub(crate) text: &'a str,
-    /// Whether a redirection names it: the `a.txt` of `> a.txt`.
-    pub(crate) file: bool,
+    pub(crate) role: Role,
 }
 
 impl<'a> Word<'a> {
     pub(super) fn plain(text: &'a str) -> Self {
-        Self { text, file: false }
+        Self {
+            text,
+            role: Role::Own,
+        }
     }
 
     /// Whether it is an option or a redirection's sign, which may stand
     /// anywhere in a step.
     pub(super) fn is_flag(self) -> bool {
-        !self.file && is_flag(self.text)
+        self.role == Role::Own && is_flag(self.text)
     }
 }
 
@@ -51,9 +64,14 @@ pub(super) fn is_flag(text: &str) -> bool {
 /// One command of a line, or the step a redirection amounts to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Part {
-    words: Vec<(String, bool)>,
+    words: Vec<(String, Role)>,
+    /// The here-documents it reads, itself or through what it substitutes.
+    /// They are apart from its words, since few guards look into them.
+    documents: Vec<String>,
     /// What a guard's words are looked up in first, made when one is.
     seen: OnceLock<Seen>,
+    /// The same for [`Self::documents`].
+    seen_in_documents: OnceLock<Seen>,
     /// Whether a pipe feeds it.
     pub(crate) piped: bool,
 }
@@ -62,15 +80,30 @@ impl Part {
     pub(crate) fn words(&self) -> impl ExactSizeIterator<Item = Word<'_>> + Clone {
         self.words
             .iter()
-            .map(|(text, file)| Word { text, file: *file })
+            .map(|(text, role)| Word { text, role: *role })
     }
 
-    /// Whether it may have a word with all of `runs` ([`Seen`]).
-    pub(super) fn may_have(&self, runs: &[usize]) -> bool {
-        runs.is_empty() || {
-            let seen = self.seen.get_or_init(|| Seen::of(self.words()));
-            seen.may_have(runs)
-        }
+    /// The here-documents it reads, each as one word.
+    pub(crate) fn documents(&self) -> impl ExactSizeIterator<Item = Word<'_>> + Clone {
+        self.documents.iter().map(|text| Word {
+            text,
+            role: Role::Document,
+        })
+    }
+
+    /// Whether it may have a word with all of `runs` ([`Seen`]), or a
+    /// here-document with them when `documents` count.
+    pub(super) fn may_have(&self, runs: &[usize], documents: bool) -> bool {
+        runs.is_empty()
+            || {
+                let seen = self.seen.get_or_init(|| Seen::of(self.words()));
+                seen.may_have(runs)
+            }
+            || documents && !self.documents.is_empty() && {
+                let seen = &self.seen_in_documents;
+                let seen = seen.get_or_init(|| Seen::of(self.documents()));
+                seen.may_have(runs)
+            }
     }
 }
 
@@ -127,6 +160,8 @@ enum Token {
     /// The commands a word before or after it is made of: `$(…)`, backticks
     /// and `<(…)`.
     Substitution(Vec<Token>),
+    /// The body of a here-document.
+    Document(String),
 }
 
 /// How many substitutions deep a line is read. People nest two or three; a
@@ -146,9 +181,8 @@ struct Lexer<'a> {
     word: String,
     /// Whether `word` has quotes, which make even an empty one a word.
     quoted: bool,
-    /// The here-documents opened on this line: each one's delimiter, and
-    /// whether its lines drop their leading tabs (`<<-`).
-    opened: Vec<(String, bool)>,
+    /// The here-documents opened on this line.
+    opened: Vec<HereDocument>,
     /// Where the bodies of here-documents were, so that the text of a
     /// substitution in quotes leaves them out.
     bodies: Vec<Range<usize>>,
@@ -396,11 +430,33 @@ impl<'a> Lexer<'a> {
         self.end_word();
         self.tokens.push(Token::Operator(operator));
         if operator.ends_with('\n') {
-            for (delimiter, tabs) in std::mem::take(&mut self.opened) {
-                let start = self.at;
-                self.at += here_body(self.rest(), &delimiter, tabs);
-                self.bodies.push(start..self.at);
+            for document in std::mem::take(&mut self.opened) {
+                self.read_document(document);
             }
+        }
+    }
+
+    /// Reads the body of a here-document, which starts here.
+    fn read_document(&mut self, document: HereDocument) {
+        let start = self.at;
+        let (body, len) = document.body(self.rest());
+        self.at += len;
+        self.bodies.push(start..self.at);
+        self.tokens[document.token] = Token::Document(body.to_owned());
+        // A shell runs what it substitutes, unless the delimiter is quoted.
+        if document.substitutes && body.contains(['$', '`']) {
+            let mut inner = Self::new(body, false);
+            inner.nesting = self.nesting;
+            loop {
+                if !inner.substitutes(&["$(", "`"]) {
+                    match inner.next() {
+                        Some("\\") => _ = inner.next(),
+                        Some(_) => {}
+                        None => break,
+                    }
+                }
+            }
+            self.tokens.append(&mut inner.tokens);
         }
     }
 
@@ -420,9 +476,17 @@ impl<'a> Lexer<'a> {
                 Some(next) => inner.word.push_str(next),
             }
         }
+        let delimiter = &rest[..inner.at];
         self.at += inner.at;
         if !inner.word.is_empty() {
-            self.opened.push((inner.word, tabs));
+            self.opened.push(HereDocument {
+                substitutes: !delimiter.contains(['\'', '"', '\\']),
+                delimiter: inner.word,
+                tabs,
+                token: self.tokens.len(),
+            });
+            // Its place among the words of its command.
+            self.tokens.push(Token::Document(String::new()));
         }
     }
 }
@@ -433,23 +497,37 @@ fn is_redirection(operator: &str) -> bool {
     operator.contains(['<', '>']) && !operator.ends_with('(')
 }
 
-/// How long the body of a here-document is that `text` opens with, up to and
-/// with the line that is `delimiter` alone; all of `text` when no line is.
-fn here_body(text: &str, delimiter: &str, tabs: bool) -> usize {
-    let mut len = 0;
-    for line in text.split_inclusive('\n') {
-        len += line.len();
-        let line = line.trim_end_matches(['\n', '\r']);
-        let line = if tabs {
-            line.trim_start_matches('\t')
-        } else {
-            line
-        };
-        if line == delimiter {
-            break;
+/// A here-document a line opens: `<<EOF`, `<<'EOF'` or `<<-EOF`.
+struct HereDocument {
+    delimiter: String,
+    /// Whether its lines drop their leading tabs (`<<-`).
+    tabs: bool,
+    /// Whether what its body substitutes runs.
+    substitutes: bool,
+    /// Which token its body is.
+    token: usize,
+}
+
+impl HereDocument {
+    /// The body that `text` opens with, and how long it is with the line
+    /// that ends it, the delimiter alone; all of `text` when no line does.
+    fn body<'a>(&self, text: &'a str) -> (&'a str, usize) {
+        let mut len = 0;
+        for line in text.split_inclusive('\n') {
+            let start = len;
+            len += line.len();
+            let line = line.trim_end_matches(['\n', '\r']);
+            let line = if self.tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if line == self.delimiter {
+                return (&text[..start], len);
+            }
         }
+        (text, len)
     }
-    len
 }
 
 /// The parts of a line, each command's words with its redirections among
@@ -467,7 +545,18 @@ fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
     for token in tokens {
         let word = match token {
             Token::Substitution(tokens) => {
-                line.before.extend(parts(tokens, changes));
+                let inner = parts(tokens, changes);
+                // What it gives is made from the texts it reads, so the
+                // command around it has them too.
+                let documents = inner.iter().flat_map(|part| part.documents.iter().cloned());
+                line.part.documents.extend(documents);
+                line.before.extend(inner);
+                continue;
+            }
+            Token::Document(body) => {
+                if !body.is_empty() {
+                    line.part.documents.push(body);
+                }
                 continue;
             }
             Token::Operator(operator) if is_redirection(operator) => {
@@ -479,7 +568,7 @@ fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
                     "<<<" => None,
                     _ => Some("edit"),
                 };
-                line.part.words.push((sign.to_owned(), false));
+                line.part.words.push((sign.to_owned(), Role::Own));
                 continue;
             }
             Token::Operator(operator) => {
@@ -499,22 +588,22 @@ fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
             // `2>&1` names no file: the sign takes its number.
             Some(sign @ (">&" | "<&")) if word.chars().all(|c| c.is_ascii_digit() || c == '-') => {
                 words.pop();
-                words.push((format!("{sign}{word}"), false));
+                words.push((format!("{sign}{word}"), Role::Own));
             }
             Some(kind) => {
                 let kind = if kind == "read" { kind } else { "edit" };
                 line.after.push(Part {
-                    words: vec![(kind.to_owned(), false), (word.clone(), false)],
+                    words: vec![(kind.to_owned(), Role::Own), (word.clone(), Role::Own)],
                     ..Part::default()
                 });
-                words.push((word, true));
+                words.push((word, Role::File));
             }
             None => match long_option(&word) {
                 Some((flag, value)) => {
-                    words.push((flag.to_owned(), false));
-                    words.push((value.to_owned(), false));
+                    words.push((flag.to_owned(), Role::Own));
+                    words.push((value.to_owned(), Role::Own));
                 }
-                None => words.push((word, false)),
+                None => words.push((word, Role::Own)),
             },
         }
     }
@@ -545,7 +634,7 @@ impl Line {
         let mut ended = std::mem::replace(&mut self.part, next);
         let keywords = ended
             .words()
-            .take_while(|word| KEYWORDS.contains(&word.text) && !word.file);
+            .take_while(|word| KEYWORDS.contains(&word.text) && word.role == Role::Own);
         let keywords = keywords.count();
         ended.words.drain(..keywords);
         if !ended.words.is_empty() {

@@ -339,7 +339,8 @@ fn the_first_reading_that_gets_every_example_right_is_taken() {
                 continue;
             };
             let right = |reading: &Reading| {
-                let read = Settled::read(&entry, *reading).unwrap();
+                let steps: Vec<Step> = entry.holds.iter().map(|step| Step::read(step)).collect();
+                let read = Settled::read(&entry, *reading, &steps).unwrap();
                 let held = |line: &String| read.breaks(&Step::read(line), &[]);
                 entry.holds.iter().all(held) && !entry.passes.iter().any(held)
             };
