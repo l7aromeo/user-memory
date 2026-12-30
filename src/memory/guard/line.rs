@@ -7,6 +7,7 @@ use icu_properties::props::{EnumeratedProperty, LineBreak};
 use std::ops::Range;
 use std::sync::OnceLock;
 use unicode_normalization::char::is_combining_mark;
+use unicode_normalization::{UnicodeNormalization, is_nfc};
 
 /// The shell's operators, the longer of two that begin alike first. `<<-`
 /// and `<<` open a here-document, whose body is text its command reads.
@@ -191,6 +192,18 @@ pub(super) fn is_text(word: &str) -> bool {
     word.contains(|c: char| c.is_whitespace() || is_unspaced(c))
 }
 
+/// `text` with each letter and its signs in the one form they have. `é` is
+/// written as one character or as `e` with an accent, which macOS uses in
+/// file names. Only a word already read is changed: a few characters turn
+/// into ones a shell acts on.
+fn composed(text: String) -> String {
+    if is_nfc(&text) {
+        text
+    } else {
+        text.nfc().collect()
+    }
+}
+
 /// A word or an operator of a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Token {
@@ -288,7 +301,7 @@ impl<'a> Lexer<'a> {
     fn end_word(&mut self) {
         if std::mem::take(&mut self.quoted) || !self.word.is_empty() {
             let word = std::mem::take(&mut self.word);
-            self.tokens.push(Token::Word(word));
+            self.tokens.push(Token::Word(composed(word)));
         }
     }
 
@@ -531,7 +544,7 @@ impl<'a> Lexer<'a> {
         let (body, len) = document.body(self.rest());
         self.at += len;
         self.bodies.push(start..self.at);
-        self.tokens[document.token] = Token::Document(body.to_owned());
+        self.tokens[document.token] = Token::Document(composed(body.to_owned()));
         // A shell runs what it substitutes, unless the delimiter is quoted.
         if document.substitutes && body.contains(['$', '`']) {
             let mut inner = Self::new(body, false);
