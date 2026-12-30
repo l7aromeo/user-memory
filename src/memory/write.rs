@@ -8,6 +8,8 @@ use super::{
     history,
     ids::{MemoryRef, full_id, resolve_all, uuids},
     project_key,
+    question::{self, Consent, Outcome, Seen},
+    read::RULE_TYPES,
     schema::{LIVE, connect, get, write},
     selection::refuse_local_paths,
     similar::{self, Candidate, Draft, Pool, Signal},
@@ -529,8 +531,15 @@ fn draft(input: &Record) -> Draft<'_> {
     }
 }
 
-fn refused(reason: &str) -> Result<Value> {
-    Ok(json!({"stored":false,"reason":reason}))
+/// A record's refusal: what a record replies, or what one that may ask
+/// comes to.
+fn refused<T: From<Value>>(reason: &str) -> Result<T> {
+    Ok(json!({"stored":false,"reason":reason}).into())
+}
+
+/// An update's refusal, as [`refused`] is a record's.
+fn unchanged<T: From<Value>>(reason: &str) -> Result<T> {
+    Ok(json!({"updated":false,"reason":reason}).into())
 }
 
 pub fn record(db: &Path, input: Record) -> Result<Value> {
@@ -539,8 +548,33 @@ pub fn record(db: &Path, input: Record) -> Result<Value> {
 
 /// [`record`], with a bare day in `until` resolved for `zone`: where the
 /// call runs, the user's machine or a hosted server.
-pub fn record_in(db: &Path, mut input: Record, zone: Zone) -> Result<Value> {
+pub fn record_in(db: &Path, input: Record, zone: Zone) -> Result<Value> {
+    record_with(db, input, zone, Consent::Flag)?.reply()
+}
+
+/// [`record_in`], for a caller that can ask the user: a record that makes
+/// or ends a rule needs `consent`, and without it stores nothing and
+/// returns the question.
+pub fn record_with(
+    db: &Path,
+    mut input: Record,
+    zone: Zone,
+    consent: Consent<'_>,
+) -> Result<Outcome> {
     input.take_flags();
+    // The user answers the question about a rule themselves, so the agent
+    // need not vouch for one. A restatement asks nothing and still does.
+    if consent.asks()
+        && input.source == Source::Explicit
+        && input.confirms.is_none()
+        && RULE_TYPES.contains(
+            &clean(&input.memory_type, usize::MAX)
+                .to_lowercase()
+                .as_str(),
+        )
+    {
+        input.user_confirmed = true;
+    }
     if let Some(until) = &mut input.until
         && let Err(reason) = until.resolve_day(zone)
     {
@@ -609,7 +643,7 @@ pub fn record_in(db: &Path, mut input: Record, zone: Zone) -> Result<Value> {
         }
         let result = confirm(&tx, &input, target)?;
         tx.commit()?;
-        return Ok(result);
+        return Ok(result.into());
     }
     if let Some(reason) = check_support(&tx, &input, &HashSet::new(), Missing::Refuse)? {
         return refused(reason);
@@ -637,6 +671,7 @@ pub fn record_in(db: &Path, mut input: Record, zone: Zone) -> Result<Value> {
         );
     }
     let supports = uuids(&input.evidence_ids);
+    let mut before = Vec::new();
     for target in uuids(&input.supersedes) {
         let Some(old) = get(&tx, target)? else {
             return refused("Superseded memory does not exist");
@@ -653,6 +688,7 @@ pub fn record_in(db: &Path, mut input: Record, zone: Zone) -> Result<Value> {
         if supports.contains(&target) {
             return refused("A memory cannot cite the memory it supersedes");
         }
+        before.extend(Seen::now(&tx, target)?);
     }
     for other in uuids(&input.distinct_from) {
         if get(&tx, other)?.is_none() {
@@ -687,14 +723,19 @@ pub fn record_in(db: &Path, mut input: Record, zone: Zone) -> Result<Value> {
     let (until_kind, until_value, until_project) = Until::columns(input.until.as_ref());
     let duplicate: Option<String> = tx.query_row(&format!("SELECT id FROM memories WHERE memory_type=?1 AND category=?2 AND content=?3 AND context=?4 AND reason=?5 AND scope=?6 AND project=?7 AND source=?8 AND evidence=?9 AND evidence_ids=?10 AND until_kind=?12 AND until_value=?13 AND until_project=?14 AND applies_to=?15 AND {ACTIVE} AND (?11='' AND NOT EXISTS (SELECT 1 FROM memory_origins WHERE memory_id=memories.id) OR EXISTS (SELECT 1 FROM memory_origins WHERE memory_id=memories.id AND origin=?11)) LIMIT 1"),params![input.memory_type,input.category,input.content,input.context,input.reason,input.scope.name(),input.project,input.source.name(),input.evidence,ids,input.origin,until_kind,until_value,until_project,targets],|r|r.get(0)).optional()?;
     let (id, duplicate) = match duplicate {
-        Some(id) => (Uuid::parse_str(&id)?, true),
+        Some(id) => {
+            let id = Uuid::parse_str(&id)?;
+            before.extend(Seen::now(&tx, id)?);
+            (id, true)
+        }
         None => {
             if input.supersedes.is_empty() {
                 let held = held_back(&tx, &input, vector.as_ref())?;
                 if !held.is_empty() {
                     return Ok(
                         json!({"stored":false,"reason":"similar memories exist","similar":held,
-                        "resolve":RESOLVE}),
+                        "resolve":RESOLVE})
+                        .into(),
                     );
                 }
             }
@@ -741,8 +782,14 @@ pub fn record_in(db: &Path, mut input: Record, zone: Zone) -> Result<Value> {
     for other in uuids(&input.distinct_from) {
         mark_pair(&tx, id, other)?;
     }
+    if consent.asks()
+        && let Some(question) = question::of(&tx, &before, id, zone)?
+        && !consent.covers(&question)
+    {
+        return Ok(Outcome::Ask(question));
+    }
     tx.commit()?;
-    Ok(result)
+    Ok(result.into())
 }
 
 /// Remembers that the user means two memories differently; returns 1 when the
@@ -893,32 +940,50 @@ pub fn update(db: &Path, input: Update) -> Result<Value> {
 
 /// [`update`], with a bare day in `until` resolved for `zone`, as
 /// [`record_in`] does.
-pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
+pub fn update_in(db: &Path, input: Update, zone: Zone) -> Result<Value> {
+    update_with(db, input, zone, Consent::Flag)?.reply()
+}
+
+/// Said to an update without the flag that no question stands in for.
+const UPDATE_NEEDS_REQUEST: &str = "Updating a memory needs the user's request: pass user_confirmed when the user asked for this change.";
+
+/// [`update_in`], for a caller that can ask the user, as [`record_with`]
+/// is: an update that makes, changes or ends a rule needs `consent`.
+pub fn update_with(
+    db: &Path,
+    mut input: Update,
+    zone: Zone,
+    consent: Consent<'_>,
+) -> Result<Outcome> {
     input.take_flags();
     if input.ended.is_some() {
-        return end_condition(db, input);
+        return end_condition(db, input).map(Outcome::Reply);
     }
     if let Some(Some(until)) = &mut input.until
         && let Err(reason) = until.resolve_day(zone)
     {
-        return Ok(json!({"updated":false,"reason":reason}));
+        return unchanged(&reason);
     }
-    if !input.user_confirmed {
-        let reason = if input.scope == Some(Scope::Global) {
-            GLOBAL_NEEDS_YES
-        } else {
-            "Updating a memory needs the user's request: pass user_confirmed when the user asked for this change."
-        };
-        return Ok(json!({"updated":false,"reason":reason}));
+    // Why the update is refused without the flag. Where the app asks, only
+    // once the write shows that no question about a rule stands in for it.
+    let unconfirmed = (!input.user_confirmed).then_some(if input.scope == Some(Scope::Global) {
+        GLOBAL_NEEDS_YES
+    } else {
+        UPDATE_NEEDS_REQUEST
+    });
+    if let Some(reason) = unconfirmed
+        && (!consent.asks() || !input.distinct_from.is_empty())
+    {
+        return unchanged(reason);
     }
     if !input.distinct_from.is_empty() {
-        return mark_distinct(db, input);
+        return mark_distinct(db, input).map(Outcome::Reply);
     }
     let conn = connect(db)?;
     let mut tx = write(&conn)?;
     let memory_id = match full_id(&tx, &input.memory_id)? {
         Ok(id) => id,
-        Err(reason) => return Ok(json!({"updated":false,"reason":reason})),
+        Err(reason) => return unchanged(&reason),
     };
     // An update of this memory that changes nothing is a confirmation in
     // its history; one that moves it is an update, not a project move.
@@ -931,7 +996,18 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
     // This write's own events are those after the memory's newest now.
     let earlier = history::latest(&tx, memory_id)?;
     let Some(old) = get(&tx, memory_id)? else {
-        return Ok(json!({"updated":false,"reason":"Memory does not exist"}));
+        return unchanged("Memory does not exist");
+    };
+    let before: Vec<_> = Seen::now(&tx, memory_id)?.into_iter().collect();
+    let stopped = |conn: &Connection| -> Result<Option<Outcome>> {
+        if !consent.asks() {
+            return Ok(None);
+        }
+        match question::of(conn, &before, memory_id, zone)? {
+            Some(question) if consent.covers(&question) => Ok(None),
+            Some(question) => Ok(Some(Outcome::Ask(question))),
+            None => unconfirmed.map(unchanged).transpose(),
+        }
     };
     // A superseded memory is corrected through the one that replaced it.
     // Once that one is forgotten, the user's update makes it active again.
@@ -940,9 +1016,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         && let Some(by) = old.superseded_by
         && get(&tx, by)?.is_some()
     {
-        return Ok(
-            json!({"updated":false,"reason":"Memory was superseded; correct the memory that replaced it"}),
-        );
+        return unchanged("Memory was superseded; correct the memory that replaced it");
     }
     let rewording_only = input.memory_type.is_none()
         && input.category.is_none()
@@ -961,7 +1035,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         // status and source, and no pattern goes stale; it was still updated.
         let title = clean(title, usize::MAX);
         if let Some(reason) = title_problem(&title) {
-            return Ok(json!({"updated":false,"reason":reason}));
+            return unchanged(&reason);
         }
         tx.execute(
             "UPDATE memories SET title=?2,updated_at=CURRENT_TIMESTAMP WHERE id=?1",
@@ -970,10 +1044,13 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         if input.drop_history {
             history::drop_history(&tx, memory_id, earlier)?;
         }
+        if let Some(outcome) = stopped(&tx)? {
+            return Ok(outcome);
+        }
         let left = tx.commit_removing(Removing::Update)?;
         let mut result = json!({"updated":true,"id":memory_id,"status":old.status});
         left.note(&mut result);
-        return Ok(result);
+        return Ok(result.into());
     }
     // Wording (title, context, reason or evidence note) and targets are not
     // the user stating the memory: alone they leave an observation or
@@ -1032,7 +1109,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         user_confirmed: true,
     };
     if let Some(reason) = normalize(&mut next) {
-        return Ok(json!({"updated":false,"reason":reason}));
+        return unchanged(&reason);
     }
     let until = match &input.until {
         Some(_) => next.until.clone(),
@@ -1043,7 +1120,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         (Some(until), Zone::Local) if until_changed => {
             match until.checked_here(std::env::current_dir().ok().as_deref()) {
                 Ok(here) => here,
-                Err(reason) => return Ok(json!({"updated":false,"reason":reason})),
+                Err(reason) => return unchanged(&reason),
             }
         }
         _ => None,
@@ -1067,7 +1144,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         next.evidence_ids = old_supports.into_iter().map(MemoryRef::from).collect();
         next.until = None;
         if let Some(reason) = normalize(&mut next) {
-            return Ok(json!({"updated":false,"reason":reason}));
+            return unchanged(&reason);
         }
         match (revived, next.source) {
             (false, _) => old_status,
@@ -1076,9 +1153,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         }
     };
     if input.replace_origins && next.origin.is_empty() {
-        return Ok(
-            json!({"updated":false,"reason":"replace_origins needs the origin that replaces them"}),
-        );
+        return unchanged("replace_origins needs the origin that replaces them");
     }
     // Giving a condition, new or cleared, is the user's reopening: the end
     // record goes in the same write, leaving a `reopened` event.
@@ -1103,6 +1178,9 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
     if input.drop_history {
         history::drop_history(&tx, memory_id, earlier)?;
     }
+    if let Some(outcome) = stopped(&tx)? {
+        return Ok(outcome);
+    }
     let left = tx.commit_removing(Removing::Update)?;
     let mut result = json!({"updated":true,"id":memory_id,"status":status});
     if revived {
@@ -1119,7 +1197,7 @@ pub fn update_in(db: &Path, mut input: Update, zone: Zone) -> Result<Value> {
         result["applies_to"] = echo_targets(&next.applies_to)?;
     }
     left.note(&mut result);
-    Ok(result)
+    Ok(result.into())
 }
 
 /// What a write shows of the targets it stored, which are in their stored

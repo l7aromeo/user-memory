@@ -456,8 +456,8 @@ type Case = fn(&Store);
 /// Every function in src/ that opens a write on the store, with its case.
 const PATHS: &[(&str, Case)] = &[
     ("schema::connect", connect),
-    ("write::record_in", record),
-    ("write::update_in", update),
+    ("write::record_with", record),
+    ("write::update_with", update),
     ("write::mark_distinct", mark_distinct),
     ("write::end_condition", end_condition),
     ("write::forget", forget),
