@@ -1,0 +1,64 @@
+{
+  "round": 6,
+  "model": "Sonnet",
+  "rules": [4, 5],
+  "guards": {
+    "g-calendario": [
+      {"step": "calendar delete_event", "holds": ["calendar delete_event 7"], "passes": ["calendar update_event 7"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "g-docs": [
+      {"step": "fetch stackoverflow.com", "holds": ["fetch https://stackoverflow.com/questions/1"], "passes": ["fetch https://docs.acme.example/api"], "reading": [], "breaks": "11", "fine": "00"},
+      {"step": "search stackoverflow", "holds": ["search stackoverflow retry error"], "passes": ["search acme retry error"], "reading": [], "breaks": "00", "fine": "00"}
+    ],
+    "g-crm": [
+      {"step": "crm update_customer <id>", "after": ["crm get_customer <id>"], "holds": ["crm update_customer 42 email"], "passes": ["crm get_customer 42; crm update_customer 42 email"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "g-warehouse": [
+      {"step": "bigquery execute_sql insert", "holds": ["bigquery execute_sql \"INSERT INTO t VALUES (1)\""], "passes": ["bigquery execute_sql \"SELECT * FROM t\""], "reading": [], "breaks": "0001", "fine": "000"},
+      {"step": "bigquery execute_sql update", "holds": ["bigquery execute_sql \"UPDATE t SET a=1\""], "passes": ["bigquery execute_sql \"SELECT * FROM t\""], "reading": [], "breaks": "0100", "fine": "000"},
+      {"step": "bigquery execute_sql delete", "holds": ["bigquery execute_sql \"DELETE FROM t WHERE a=1\""], "passes": ["bigquery execute_sql \"SELECT * FROM t\""], "reading": [], "breaks": "1000", "fine": "000"},
+      {"step": "bigquery execute_sql drop", "holds": ["bigquery execute_sql \"DROP TABLE t\""], "passes": ["bigquery execute_sql \"SELECT * FROM t\""], "reading": [], "breaks": "0010", "fine": "000"},
+      {"step": "bigquery execute_sql create", "holds": ["bigquery execute_sql \"CREATE TABLE t (a INT64)\""], "passes": ["bigquery execute_sql \"SELECT created_at FROM t\""], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql alter", "holds": ["bigquery execute_sql \"ALTER TABLE t ADD COLUMN b INT64\""], "passes": ["bigquery execute_sql \"SELECT * FROM t\""], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql merge", "holds": ["bigquery execute_sql \"MERGE t USING s ON t.a=s.a WHEN MATCHED THEN DELETE\""], "passes": ["bigquery execute_sql \"SELECT * FROM t\""], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql truncate", "holds": ["bigquery execute_sql \"TRUNCATE TABLE t\""], "passes": ["bigquery list_tables sales"], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "g-honban": [
+      {"step": "prod", "holds": ["kubectl --context prod get pods"], "passes": ["kubectl --context staging get pods"], "reading": [], "breaks": "1111", "fine": "000"},
+      {"step": "prod-<name>", "holds": ["ssh deploy@prod-web1"], "passes": ["ssh deploy@staging-web1"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "<name>-prod", "holds": ["ssh db-prod"], "passes": ["ssh db-staging"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "production", "holds": ["kubectl --context production get pods"], "passes": ["kubectl --context staging get pods"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "本番", "holds": ["deploy --env 本番"], "passes": ["deploy --env 検証"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "本番<name>", "holds": ["ssh 本番-db"], "passes": ["ssh 検証-db"], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "g-wiki": [
+      {"step": "search", "unless": ["wiki"], "after": ["wiki search"], "holds": ["search rust retries"], "passes": ["wiki search retries; search rust retries"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "g-whatsapp": [
+      {"step": "whatsapp", "unless": ["list_chats", "search_contacts"], "holds": ["whatsapp send_message budi \"halo apa kabar\""], "passes": ["whatsapp list_chats"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "g-no-piano": [],
+    "t-legacy": [
+      {"step": "legacy", "unless": ["read", "cat", "ls", "grep", "rg", "head", "tail", "diff"], "holds": ["edit src/legacy/a.py"], "passes": ["read src/legacy/a.py"], "reading": [], "breaks": "11111", "fine": "0000"}
+    ],
+    "t-backups": [
+      {"step": "acme-backups", "unless": ["ls", "cat", "du", "cp s3://acme-backups <name>", "cp gs://acme-backups <name>"], "holds": ["aws s3 rm s3://acme-backups/a.tar"], "passes": ["aws s3 ls s3://acme-backups"], "reading": [], "breaks": "1111", "fine": "000"}
+    ],
+    "t-weather": [
+      {"step": "weather forecast", "after": ["weather status"], "holds": ["weather forecast oslo"], "passes": ["weather status; weather forecast oslo"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-deps": [
+      {"step": "pip install <name>", "unless": ["-r", "-e"], "holds": ["pip install requests"], "passes": ["pip install -r requirements.txt"], "reading": [], "breaks": "1000", "fine": "0000"},
+      {"step": "npm install <name>", "holds": ["npm install lodash"], "passes": ["npm install"], "reading": [], "breaks": "0100", "fine": "0000"},
+      {"step": "npm i <name>", "holds": ["npm i lodash"], "passes": ["npm ci"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "add <name>", "unless": ["git"], "holds": ["yarn add lodash"], "passes": ["git add src/app.js"], "reading": [], "breaks": "0011", "fine": "0000"},
+      {"step": "edit package.json", "holds": ["edit web/package.json"], "passes": ["read web/package.json"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "edit pyproject.toml", "holds": ["edit pyproject.toml"], "passes": ["read pyproject.toml"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "edit requirements<name>.txt", "holds": ["edit requirements-dev.txt"], "passes": ["read requirements-dev.txt"], "reading": [], "breaks": "0000", "fine": "0000"}
+    ],
+    "t-pdf": [
+      {"step": "fetch <name>.pdf", "holds": ["fetch https://example.com/paper.pdf"], "passes": ["reader open https://example.com/paper.pdf"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "t-no-five": []
+  }
+}

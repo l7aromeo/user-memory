@@ -1,5 +1,5 @@
-//! What a line's words are, and what the agent is told. How a guard
-//! holds is tried on a few steps here.
+//! What a line's words are, and what the agent is told. How guards hold is
+//! tried on whole rules in `tests/guards.rs`.
 
 use super::line::{Part, of_step};
 use super::*;

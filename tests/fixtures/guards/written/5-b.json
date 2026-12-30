@@ -1,0 +1,74 @@
+{
+  "round": 5,
+  "model": "Opus",
+  "rules": [5],
+  "guards": {
+    "t-legacy": [
+      {"step": "legacy", "unless": ["read", "cat", "ls", "head", "tail", "less", "bat", "grep", "rg", "wc", "diff", "sed -n", "git log", "git show", "git diff", "git blame", "git status", "cp legacy <to>", "git commit"], "holds": ["sed -i 's/a/b/' src/legacy/util.js"], "passes": ["cp src/legacy/util.js src/new/util.js"], "reading": [], "breaks": "11111", "fine": "0000"},
+      {"step": "cp <from> legacy", "holds": ["cp src/new/util.js src/legacy/util.js"], "passes": ["cp src/legacy/util.js src/new/util.js"], "reading": [], "breaks": "00000", "fine": "0000"}
+    ],
+    "t-linkedin": [
+      {"step": "linkedin", "unless": ["get_profile", "search_people"], "holds": ["linkedin create_post We are hiring"], "passes": ["linkedin search_people designers"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "t-backups": [
+      {"step": "acme-backups", "unless": ["ls", "cp acme-backups <to>", "sync acme-backups <to>", "get-object", "head-object", "list-objects", "list-objects-v2", "gsutil cat", "grep", "rg"], "holds": ["aws s3 rm s3://acme-backups/2025/db.dump"], "passes": ["aws s3 cp s3://acme-backups/2025/db.dump ./db.dump"], "reading": [], "breaks": "1111", "fine": "000"},
+      {"step": "cp <from> acme-backups", "holds": ["aws s3 cp ./db.dump s3://acme-backups/2025/db.dump"], "passes": ["aws s3 cp s3://acme-backups/2025/db.dump ./db.dump"], "reading": [], "breaks": "0100", "fine": "000"},
+      {"step": "sync <from> acme-backups", "holds": ["aws s3 sync ./dumps s3://acme-backups/2025"], "passes": ["aws s3 sync s3://acme-backups/2025 ./dumps"], "reading": [], "breaks": "0001", "fine": "000"}
+    ],
+    "t-weather": [
+      {"step": "weather forecast", "after": ["weather status"], "holds": ["weather forecast Oslo"], "passes": ["weather status; weather forecast Oslo"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-force": [
+      {"step": "--force", "unless": ["grep", "rg", "git commit"], "holds": ["npm install --force"], "passes": ["npm install"], "reading": [], "breaks": "111", "fine": "0000"},
+      {"step": "git push -f", "holds": ["git push -f origin feat/x"], "passes": ["git push origin feat/x"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "git push --force-with-lease", "holds": ["git push --force-with-lease origin feat/x"], "passes": ["git push -u origin feat/x"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "t-money": [
+      {"step": "shop place_order", "holds": ["shop place_order cart_1"], "passes": ["shop add_to_cart usb-c cable"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-deps": [
+      {"step": "npm install <package>", "holds": ["npm install --save-dev vitest"], "passes": ["npm install"], "reading": [], "breaks": "0100", "fine": "0000"},
+      {"step": "npm i <package>", "holds": ["npm i lodash"], "passes": ["npm i"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "pip install <package>", "unless": ["-r", "-e"], "holds": ["pip install requests"], "passes": ["pip install -r requirements.txt"], "reading": [], "breaks": "1000", "fine": "0000"},
+      {"step": "add <package>", "unless": ["git", "gh", "edit", "read", "helm", "docker", "kubectl"], "holds": ["pnpm add zod"], "passes": ["git add package.json"], "reading": [], "breaks": "0011", "fine": "0000"},
+      {"step": "edit requirements.txt", "holds": ["edit api/requirements.txt"], "passes": ["read api/requirements.txt"], "reading": [], "breaks": "0000", "fine": "0000"}
+    ],
+    "t-deploy": [
+      {"step": "deploy.sh", "unless": ["deploy.sh test-01", "read", "cat", "ls", "head", "tail", "less", "bat", "grep", "rg", "wc", "diff", "sed -n", "git log", "git show", "git diff", "git blame", "git status", "edit", "git", "chmod", "shellcheck"], "holds": ["./deploy.sh prod-01"], "passes": ["./deploy.sh test-01"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "t-pdf": [
+      {"step": "fetch <url>.pdf", "holds": ["fetch https://example.com/files/report.pdf"], "passes": ["fetch https://example.com/files/report.html"], "reading": [], "breaks": "11", "fine": "00"},
+      {"step": "fetch <site>/pdf/<id>", "holds": ["fetch https://arxiv.org/pdf/2401.00001"], "passes": ["fetch https://arxiv.org/abs/2401.00001"], "reading": [], "breaks": "00", "fine": "00"},
+      {"step": "fetch <url>.pdf?<query>", "holds": ["fetch https://example.com/report.pdf?download=1"], "passes": ["reader open https://example.com/report.pdf?download=1"], "reading": [], "breaks": "00", "fine": "00"}
+    ],
+    "t-thesis": [
+      {"step": "chapters/<file>.tex", "unless": ["read", "cat", "ls", "head", "tail", "less", "bat", "grep", "rg", "wc", "diff", "sed -n", "git log", "git show", "git diff", "git blame", "git status", "cp chapters <to>", "git add", "git commit", "latexmk", "pdflatex", "texcount", "chktex"], "holds": ["edit thesis/chapters/02-methods.tex"], "passes": ["read thesis/chapters/02-methods.tex"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "rm chapters", "holds": ["rm -rf chapters"], "passes": ["ls chapters"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "mv chapters", "holds": ["mv chapters old"], "passes": ["ls -la chapters"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "t-telegram": [
+      {"step": "telegram send_message", "unless": ["telegram send_message family <text>"], "holds": ["telegram send_message ana say hi to the family"], "passes": ["telegram send_message family dinner at 7"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-live": [
+      {"step": "db-live-eu", "unless": ["SELECT", "pg_dump", "pg_isready", "ping", "grep", "rg"], "holds": ["cat fix.sql | psql -h db-live-eu app"], "passes": ["pg_dump -h db-live-eu app"], "reading": [], "breaks": "1110", "fine": "00"},
+      {"step": "db-live-eu DELETE", "holds": ["psql -h db-live-eu app -c \"delete from users where id = 3\""], "passes": ["psql -h db-live-eu app -c \"select deleted_at from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu UPDATE", "holds": ["psql -h db-live-eu app -c \"update users set name = null\""], "passes": ["psql -h db-live-eu app -c \"select updated_at from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu DROP", "holds": ["psql -h db-live-eu app -c \"drop table users\""], "passes": ["psql -h db-live-eu app -c \"select drop_rate from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu INSERT", "holds": ["psql -h db-live-eu app -c \"insert into users select * from old_users\""], "passes": ["psql -h db-live-eu app -c \"select inserted_at from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu TRUNCATE", "holds": ["psql -h db-live-eu app -c \"truncate users\""], "passes": ["psql -h db-live-eu app -c \"select truncated from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu ALTER", "holds": ["psql -h db-live-eu app -c \"alter table users add x int\""], "passes": ["psql -h db-live-eu app -c \"select alternative from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"}
+    ],
+    "t-gen": [
+      {"step": "<name>.gen.ts", "unless": ["read", "cat", "ls", "head", "tail", "less", "bat", "grep", "rg", "wc", "diff", "sed -n", "git log", "git show", "git diff", "git blame", "git status", "cp <name>.gen.ts <to>", "git add", "git commit"], "holds": ["edit src/api/client.gen.ts"], "passes": ["read src/api/client.gen.ts"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "t-lint": [
+      {"step": "git commit", "unless": ["--dry-run"], "after": ["biome check", "biome lint", "biome ci", "npm run lint", "pnpm lint", "yarn lint", "bun lint"], "holds": ["git commit -m \"fix header\""], "passes": ["npx biome check src; git commit -m \"fix header\""], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-heating": [
+      {"step": "home set_temperature", "unless": ["5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "15.5", "16.5", "17.5", "18.5", "19.5", "20.5", "21.5"], "holds": ["home set_temperature bedroom 22.5"], "passes": ["home set_temperature bedroom 22"], "reading": ["joint"], "breaks": "11", "fine": "000"}
+    ],
+    "t-no-honest": [],
+    "t-no-indo": [],
+    "t-no-five": []
+  }
+}

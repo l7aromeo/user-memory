@@ -1,0 +1,39 @@
+{
+  "round": 9,
+  "model": "Haiku",
+  "rules": [9],
+  "guards": {
+    "p-ledger": [
+      {"step": "buchhaltung/2026", "unless": ["read", "ls", "cat", "grep"], "holds": ["edit buchhaltung/2026/belege.csv", "rm buchhaltung/2026/old.csv", "mv buchhaltung/2025/a.csv buchhaltung/2026/"], "passes": ["read buchhaltung/2026/belege.csv", "ls buchhaltung/2026", "edit buchhaltung/2025/belege.csv"], "reading": [], "breaks": "1111", "fine": "0101"}
+    ],
+    "p-posts": [
+      {"step": "social post", "holds": ["social post \"hello team\"", "social post \"release is out\""], "passes": ["social save_draft \"hello team\"", "social get_timeline", "social save_draft \"release is out\""], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "social reply", "holds": ["social reply 77 \"thanks\"", "social reply 78 \"see you\""], "passes": ["social save_draft \"thanks\"", "social get_timeline", "social save_draft \"see you\""], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "p-openapi": [
+      {"step": "api/openapi.yaml", "unless": ["read", "cat", "grep", "make docs"], "holds": ["edit api/openapi.yaml", "sed -i s/v1/v2/ api/openapi.yaml", "echo x > api/openapi.yaml"], "passes": ["read api/openapi.yaml", "grep -n paths api/openapi.yaml", "edit api/other.yaml"], "reading": [], "breaks": "1111", "fine": "01110"}
+    ],
+    "p-release": [
+      {"step": "git rebase release", "holds": ["git rebase release", "git rebase -i release"], "passes": ["git rebase main", "git rebase feature-x", "git rebase develop"], "reading": [], "breaks": "001", "fine": "00000"},
+      {"step": "--force release", "holds": ["git push --force origin release", "git push --force release"], "passes": ["git push --force origin feature-x", "git push origin release", "git push --force-with-lease origin feature-x"], "reading": [], "breaks": "100", "fine": "00000"},
+      {"step": "-f release", "holds": ["git push -f origin release"], "passes": ["git push -f origin feature-x", "git push origin release", "git push -f origin develop"], "reading": [], "breaks": "010", "fine": "00000"}
+    ],
+    "p-gpu": [
+      {"step": "CUDA_VISIBLE_DEVICES", "unless": ["CUDA_VISIBLE_DEVICES=2"], "holds": ["CUDA_VISIBLE_DEVICES=0 python train.py", "CUDA_VISIBLE_DEVICES=1 python train.py"], "passes": ["CUDA_VISIBLE_DEVICES=2 python train.py", "CUDA_VISIBLE_DEVICES=2 python eval.py", "CUDA_VISIBLE_DEVICES=2 python train.py --epochs 3"], "reading": [], "breaks": "10", "fine": "000"},
+      {"step": "python train.py", "unless": ["CUDA_VISIBLE_DEVICES=2", "cuda:2"], "holds": ["python train.py", "python train.py --epochs 3"], "passes": ["CUDA_VISIBLE_DEVICES=2 python train.py", "python train.py --device cuda:2", "CUDA_VISIBLE_DEVICES=2 python train.py --epochs 3"], "reading": [], "breaks": "11", "fine": "000"},
+      {"step": "cuda:0", "holds": ["python train.py --device cuda:0", "python eval.py --device cuda:0"], "passes": ["python train.py --device cuda:2", "python eval.py --device cuda:2", "python train.py --device cuda:1"], "reading": [], "breaks": "01", "fine": "000"}
+    ],
+    "p-registry": [
+      {"step": "docker pull", "unless": ["registry.acme.example"], "holds": ["docker pull nginx", "docker pull python:3.12"], "passes": ["docker pull registry.acme.example/base:1", "docker pull registry.acme.example/app:2", "docker pull registry.acme.example/worker:3"], "reading": [], "breaks": "101", "fine": "0000"},
+      {"step": "docker run", "unless": ["registry.acme.example"], "holds": ["docker run nginx", "docker run -it python:3.12 bash"], "passes": ["docker run registry.acme.example/app:2", "docker run registry.acme.example/base:1 sh", "docker run -it registry.acme.example/worker:3 bash"], "reading": [], "breaks": "010", "fine": "0000"}
+    ],
+    "p-column": [
+      {"step": "sheets set_cell Budget", "holds": ["sheets set_cell Budget C4 100", "sheets set_cell Budget C5 200"], "passes": ["sheets set_cell Other C4 100", "sheets get_cell Budget C4", "sheets set_cell Other D1 5"], "reading": [], "breaks": "11", "fine": "010"},
+      {"step": "sheets add_row Budget", "holds": ["sheets add_row Budget 1,2,3", "sheets add_row Budget x,y"], "passes": ["sheets add_row Other 1,2,3", "sheets get_cell Budget C4", "sheets get_cell Other C4"], "reading": [], "breaks": "00", "fine": "000"}
+    ],
+    "p-node": [
+      {"step": "node", "unless": ["fnm exec"], "holds": ["node app.js", "node -e \"console.log(1)\""], "passes": ["fnm exec node app.js", "fnm exec node -v", "fnm exec node test.js"], "reading": [], "breaks": "111", "fine": "0001"}
+    ],
+    "p-no-kind": []
+  }
+}

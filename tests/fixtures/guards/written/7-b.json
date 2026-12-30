@@ -1,0 +1,40 @@
+{
+  "round": 7,
+  "model": "Haiku",
+  "rules": [7],
+  "guards": {
+    "k-photos": [
+      {"step": "edit wedding", "holds": ["edit ~/Photos/wedding/img1.jpg"], "passes": ["read ~/Photos/wedding/img1.jpg"], "reading": [], "breaks": "0001", "fine": "0000"},
+      {"step": "> wedding", "holds": ["echo x > ~/Photos/wedding/a.txt"], "passes": ["cat ~/Photos/wedding/a.txt"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "rm wedding", "holds": ["rm -rf ~/Photos/wedding/old"], "passes": ["ls ~/Photos/wedding"], "reading": [], "breaks": "1000", "fine": "0000"},
+      {"step": "mv wedding", "holds": ["mv ~/Photos/wedding/img1.jpg ~/Desktop"], "passes": ["read ~/Photos/wedding/img1.jpg"], "reading": [], "breaks": "0100", "fine": "0000"}
+    ],
+    "k-freezer": [
+      {"step": "home set_temperature freezer", "unless": ["-20", "-19", "-18", "-17", "-16"], "holds": ["home set_temperature freezer -10"], "passes": ["home set_temperature freezer -17"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "k-vendor": [
+      {"step": "edit vendor", "holds": ["edit vendor/lib/parse.js"], "passes": ["read vendor/lib/parse.js"], "reading": [], "breaks": "100", "fine": "0000"},
+      {"step": "> vendor", "holds": ["echo x > vendor/lib/parse.js"], "passes": ["cat vendor/lib/parse.js"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "k-ticket": [
+      {"step": "tracker close <name>", "after": ["tracker comment <name>"], "holds": ["tracker close 42"], "passes": ["tracker comment 42 fixed in the release; tracker close 42"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "k-lockfile": [
+      {"step": "edit pnpm-lock.yaml", "holds": ["edit pnpm-lock.yaml"], "passes": ["read pnpm-lock.yaml"], "reading": [], "breaks": "101", "fine": "0000"},
+      {"step": "> pnpm-lock.yaml", "holds": ["pnpm install && echo x > pnpm-lock.yaml"], "passes": ["cat pnpm-lock.yaml"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "k-share": [
+      {"step": "drive share", "unless": ["acme.example"], "holds": ["drive share report.pdf eve@other.example"], "passes": ["drive share report.pdf ana@acme.example"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "k-playlist": [
+      {"step": "music add_to_playlist Hochzeit", "holds": ["music add_to_playlist Hochzeit Hochzeitslied"], "passes": ["music play Hochzeit"], "reading": [], "breaks": "10", "fine": "000"},
+      {"step": "music remove_from_playlist Hochzeit", "holds": ["music remove_from_playlist Hochzeit Hochzeitslied"], "passes": ["music play Hochzeit"], "reading": [], "breaks": "01", "fine": "000"}
+    ],
+    "k-tmp": [
+      {"step": "edit /tmp", "unless": ["/tmp/work"], "holds": ["edit /tmp/notes.txt"], "passes": ["edit /tmp/work/notes.txt"], "reading": [], "breaks": "101", "fine": "0000"},
+      {"step": "> /tmp", "unless": ["/tmp/work"], "holds": ["echo draft > /tmp/notes.txt"], "passes": ["echo draft > /tmp/work/notes.txt"], "reading": [], "breaks": "001", "fine": "0000"},
+      {"step": "edit /private/tmp", "unless": ["/private/tmp/work"], "holds": ["edit /private/tmp/notes.txt"], "passes": ["edit /private/tmp/work/notes.txt"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "k-no-french": []
+  }
+}

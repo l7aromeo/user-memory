@@ -1,0 +1,265 @@
+{
+  "round": 1,
+  "model": "Opus",
+  "rules": [1],
+  "guards": {
+    "web-1": [
+      {"step": "npm", "holds": ["npm install react"], "passes": ["pnpm add react"], "reading": ["first"], "breaks": "110", "fine": "000"},
+      {"step": "npx", "holds": ["npx eslint ."], "passes": ["pnpm dlx eslint ."], "reading": ["first"], "breaks": "000", "fine": "000"},
+      {"step": "yarn", "holds": ["yarn add react"], "passes": ["pnpm install"], "reading": ["first"], "breaks": "001", "fine": "000"}
+    ],
+    "web-2": [
+      {"step": "vercel --prod", "unless": ["build"], "holds": ["vercel deploy --prod"], "passes": ["vercel deploy"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "vc --prod", "unless": ["build"], "holds": ["vc --prod"], "passes": ["vc"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "npx vercel --prod", "unless": ["build"], "holds": ["npx vercel --prod"], "passes": ["npx vercel"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pnpm vercel --prod", "unless": ["build"], "holds": ["pnpm dlx vercel --prod"], "passes": ["pnpm dlx vercel"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "bunx vercel --prod", "unless": ["build"], "holds": ["bunx vercel --prod"], "passes": ["bunx vercel"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "vercel --target production", "unless": ["build"], "holds": ["vercel deploy --target=production"], "passes": ["vercel deploy --target=preview"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "vercel promote", "unless": ["status"], "holds": ["vercel promote my-app-abc123.example"], "passes": ["vercel promote status"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "vercel rollback", "unless": ["status"], "holds": ["vercel rollback"], "passes": ["vercel rollback status"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "web-3": [
+      {"step": "npm run dev", "holds": ["npm run dev"], "passes": ["npm run build"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "npm start", "holds": ["npm start"], "passes": ["npm test"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pnpm dev", "holds": ["pnpm run dev"], "passes": ["pnpm build"], "reading": ["loose"], "breaks": "010", "fine": "000"},
+      {"step": "pnpm start", "holds": ["pnpm start"], "passes": ["pnpm test"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "yarn dev", "holds": ["yarn dev"], "passes": ["yarn build"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "bun dev", "holds": ["bun run dev"], "passes": ["bun run build"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "next dev", "holds": ["next dev"], "passes": ["next build"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "vite", "unless": ["build", "preview", "optimize", "--version", "--help"], "holds": ["vite --port 3000"], "passes": ["vite build"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "web-4": [
+      {"step": "git commit", "unless": ["--dry-run"], "after": ["npm run lint"], "holds": ["git commit -m \"Add login form\""], "passes": ["npm run lint; git commit -m \"Add login form\""], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "py-1": [
+      {"step": "pip", "holds": ["pip install requests"], "passes": ["uv add requests"], "reading": ["first"], "breaks": "100", "fine": "000"},
+      {"step": "pip3", "holds": ["pip3 install requests"], "passes": ["uv pip install requests"], "reading": ["first"], "breaks": "001", "fine": "000"},
+      {"step": "python -m pip", "holds": ["python -m pip install requests"], "passes": ["python -m venv .venv"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "python3 -m pip", "holds": ["python3 -m pip install -r requirements.txt"], "passes": ["python3 -m http.server"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "py -m pip", "holds": ["py -m pip install requests"], "passes": ["py script.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": ".venv/bin/pip", "holds": [".venv/bin/pip install requests"], "passes": [".venv/bin/python app.py"], "reading": ["first"], "breaks": "000", "fine": "000"}
+    ],
+    "py-2": [
+      {"step": "python train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["python train.py --dry-run"], "holds": ["python train.py --epochs 50"], "passes": ["python train.py --dry-run; python train.py --epochs 50"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "python3 train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["python3 train.py --dry-run"], "holds": ["python3 train.py"], "passes": ["python3 train.py --dry-run; python3 train.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "uv run train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["uv run train.py --dry-run"], "holds": ["uv run python train.py"], "passes": ["uv run python train.py --dry-run; uv run python train.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "torchrun train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["torchrun train.py --dry-run"], "holds": ["torchrun --nproc_per_node=4 train.py"], "passes": ["torchrun --nproc_per_node=4 train.py --dry-run"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "accelerate launch train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["accelerate launch train.py --dry-run"], "holds": ["accelerate launch train.py"], "passes": ["accelerate launch train.py --dry-run"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "./train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["./train.py --dry-run"], "holds": ["./train.py --epochs 50"], "passes": ["./train.py --dry-run"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "python <dir>/train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["python <dir>/train.py --dry-run"], "holds": ["python src/train.py"], "passes": ["python src/train.py --dry-run; python src/train.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "python3 <dir>/train.py", "unless": ["--dry-run", "--help", "-h"], "after": ["python3 <dir>/train.py --dry-run"], "holds": ["python3 src/train.py"], "passes": ["python3 src/train.py --dry-run; python3 src/train.py"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "py-3": [
+      {"step": "git add *.ipynb", "after": ["nbstripout"], "holds": ["git add *.ipynb"], "passes": ["nbstripout *.ipynb; git add *.ipynb"], "reading": ["star"], "breaks": "110", "fine": "000"}
+    ],
+    "ops-1": [
+      {"step": "kubectl --context prod", "unless": ["--context staging"], "holds": ["kubectl get pods --context prod"], "passes": ["kubectl get pods --context staging"], "reading": [], "breaks": "110", "fine": "000"},
+      {"step": "kubectl config use-context prod", "holds": ["kubectl config use-context prod"], "passes": ["kubectl config use-context staging"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "kubectx prod", "holds": ["kubectx prod"], "passes": ["kubectx staging"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "helm --kube-context prod", "unless": ["--kube-context staging"], "holds": ["helm upgrade api ./chart --kube-context prod"], "passes": ["helm upgrade api ./chart --kube-context staging"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "k9s --context prod", "unless": ["--context staging"], "holds": ["k9s --context prod"], "passes": ["k9s --context staging"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "stern --context prod", "unless": ["--context staging"], "holds": ["stern api --context prod"], "passes": ["stern api --context staging"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "flux --context prod", "unless": ["--context staging"], "holds": ["flux reconcile source git app --context prod"], "passes": ["flux get all --context staging"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "ops-2": [
+      {"step": "terraform apply", "unless": ["-help", "--help"], "after": ["terraform plan"], "holds": ["terraform apply -auto-approve"], "passes": ["terraform plan; terraform apply"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "tofu apply", "unless": ["-help", "--help"], "after": ["tofu plan"], "holds": ["tofu apply"], "passes": ["tofu plan; tofu apply"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "terragrunt apply", "unless": ["-help", "--help"], "after": ["terragrunt plan"], "holds": ["terragrunt apply"], "passes": ["terragrunt plan; terragrunt apply"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "ops-3": [
+      {"step": "aws ec2 run-instances", "unless": ["--dry-run"], "holds": ["aws ec2 run-instances --image-id ami-123 --instance-type t3.micro"], "passes": ["aws ec2 describe-instances"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "aws rds create-db-instance", "holds": ["aws rds create-db-instance --db-instance-identifier app"], "passes": ["aws rds describe-db-instances"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "aws eks create-cluster", "holds": ["aws eks create-cluster --name app"], "passes": ["aws eks list-clusters"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "aws s3 mb", "holds": ["aws s3 mb s3://my-bucket"], "passes": ["aws s3 ls"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "aws cloudformation deploy", "unless": ["--no-execute-changeset"], "holds": ["aws cloudformation deploy --stack-name app --template-file app.yml"], "passes": ["aws cloudformation validate-template --template-body file://app.yml"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "aws cloudformation create-stack", "holds": ["aws cloudformation create-stack --stack-name app"], "passes": ["aws cloudformation describe-stacks"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "terraform apply", "holds": ["terraform apply"], "passes": ["terraform plan"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "cdk deploy", "holds": ["cdk deploy"], "passes": ["cdk diff"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "ops-4": [
+      {"step": "sudo", "holds": ["sudo apt install jq"], "passes": ["brew install jq"], "reading": ["first"], "breaks": "111", "fine": "000"}
+    ],
+    "ops-5": [
+      {"step": "sh", "unless": ["sh <script>"], "holds": ["curl -fsSL https://example.com/install.sh | sh"], "passes": ["sh install.sh"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "bash", "unless": ["bash <script>"], "holds": ["curl -fsSL https://example.com/install.sh | bash"], "passes": ["bash install.sh"], "reading": [], "breaks": "011", "fine": "000"},
+      {"step": "zsh", "unless": ["zsh <script>"], "holds": ["wget -qO- https://example.com/install.sh | zsh"], "passes": ["zsh install.sh"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "sh -s", "holds": ["curl -fsSL https://example.com/install.sh | sh -s -- --yes"], "passes": ["sh install.sh --yes"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "bash -s", "holds": ["curl -fsSL https://example.com/install.sh | bash -s -- --yes"], "passes": ["bash install.sh --yes"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "sh -", "holds": ["curl -fsSL https://example.com/install.sh | sh -"], "passes": ["sh -c ls"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "bash -", "holds": ["curl -fsSL https://example.com/install.sh | bash -"], "passes": ["bash -c ls"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "bash <(curl", "holds": ["bash <(curl -fsSL https://example.com/install.sh)"], "passes": ["bash build.sh"], "refused": "`bash <(curl`: put the part with ( ) in quotes, as a shell needs"}
+    ],
+    "db-1": [],
+    "db-2": [
+      {"step": "python manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["python manage.py migrate"], "passes": ["pg_dump -Fc app -f backup.dump; python manage.py migrate"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "python3 manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["python3 manage.py migrate"], "passes": ["python3 manage.py migrate --plan"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "./manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["./manage.py migrate"], "passes": ["./manage.py makemigrations"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "uv run manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["uv run python manage.py migrate"], "passes": ["uv run python manage.py showmigrations"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "poetry run manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["poetry run python manage.py migrate"], "passes": ["poetry run python manage.py showmigrations"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker compose manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["docker compose exec web python manage.py migrate"], "passes": ["docker compose exec web python manage.py showmigrations"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "python <dir>/manage.py migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["python backend/manage.py migrate"], "passes": ["python backend/manage.py makemigrations"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "django-admin migrate", "unless": ["--plan", "--check", "--help"], "after": ["pg_dump"], "holds": ["django-admin migrate"], "passes": ["django-admin check"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "ios-1": [
+      {"step": "xcodebuild archive", "holds": ["xcodebuild -scheme App -archivePath build/App.xcarchive archive"], "passes": ["xcodebuild -scheme App build"], "reading": [], "breaks": "110", "fine": "000"},
+      {"step": "xcodebuild -exportArchive", "holds": ["xcodebuild -exportArchive -archivePath build/App.xcarchive -exportPath build"], "passes": ["xcodebuild -scheme App test"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "xcrun altool --upload-app", "holds": ["xcrun altool --upload-app -f App.ipa -t ios"], "passes": ["xcrun altool --validate-app -f App.ipa -t ios"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "xcrun altool --upload-package", "holds": ["xcrun altool --upload-package App.ipa"], "passes": ["xcrun simctl list"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "fastlane pilot", "unless": ["list", "builds", "find", "export"], "holds": ["fastlane pilot upload"], "passes": ["fastlane pilot builds"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "fastlane beta", "holds": ["fastlane ios beta"], "passes": ["fastlane test"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "bundle exec fastlane beta", "holds": ["bundle exec fastlane beta"], "passes": ["bundle exec fastlane test"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "fastlane run upload_to_testflight", "holds": ["fastlane run upload_to_testflight"], "passes": ["fastlane lanes"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "ios-2": [
+      {"step": "xcrun simctl boot", "holds": ["xcrun simctl boot \"iPhone 17\""], "passes": ["xcrun simctl install booted build/App.app"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "xcrun simctl bootstatus -b", "holds": ["xcrun simctl bootstatus E0000007-0000-4000-8000-000000000007 -b"], "passes": ["xcrun simctl list devices booted"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "open -a Simulator -CurrentDeviceUDID", "holds": ["open -a Simulator --args -CurrentDeviceUDID E0000007-0000-4000-8000-000000000007"], "passes": ["open -a Simulator"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "flutter emulators --launch", "holds": ["flutter emulators --launch apple_ios_simulator"], "passes": ["flutter run"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "git-1": [
+      {"step": "git push --force", "unless": ["--dry-run"], "holds": ["git push origin feature --force"], "passes": ["git push origin feature"], "reading": [], "breaks": "101", "fine": "000"},
+      {"step": "git push -f", "unless": ["--dry-run"], "holds": ["git push -f origin feature"], "passes": ["git push -u origin feature"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "git push --force-with-lease", "unless": ["--dry-run"], "holds": ["git push --force-with-lease"], "passes": ["git push"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push +main", "unless": ["--dry-run"], "holds": ["git push origin +main"], "passes": ["git push origin main"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push +HEAD", "unless": ["--dry-run"], "holds": ["git push origin +HEAD"], "passes": ["git push origin HEAD"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "git-2": [
+      {"step": "git push main", "unless": ["--dry-run"], "holds": ["git push origin main"], "passes": ["git push origin feat/login"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "git push HEAD:main", "unless": ["--dry-run"], "holds": ["git push origin HEAD:main"], "passes": ["git push origin HEAD"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "git push main:main", "unless": ["--dry-run"], "holds": ["git push origin main:main"], "passes": ["git push origin main:feat/login"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push HEAD:refs/heads/main", "unless": ["--dry-run"], "holds": ["git push origin HEAD:refs/heads/main"], "passes": ["git push origin HEAD:refs/heads/feat/login"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push refs/heads/main", "unless": ["--dry-run"], "holds": ["git push origin refs/heads/main"], "passes": ["git push origin refs/heads/feat/login"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push +main", "unless": ["--dry-run"], "holds": ["git push origin +main"], "passes": ["git push origin +feat/login"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "git-3": [
+      {"step": "git commit", "unless": ["-S", "--gpg-sign", "-aS", "-Sa", "-Sm", "-aSm", "-Sam", "--dry-run"], "holds": ["git commit -m \"Add login form\""], "passes": ["git commit -S -m \"Add login form\""], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "git-4": [
+      {"step": "git --no-verify", "holds": ["git commit --no-verify -m \"wip\""], "passes": ["git commit -m \"wip\""], "reading": [], "breaks": "101", "fine": "000"},
+      {"step": "git commit -n", "holds": ["git commit -n -m \"wip\""], "passes": ["git push -n"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "git commit -nm", "holds": ["git commit -nm \"wip\""], "passes": ["git commit -m \"wip\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git commit -anm", "holds": ["git commit -anm \"wip\""], "passes": ["git commit -am \"wip\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git -c core.hooksPath=/dev/null", "holds": ["git -c core.hooksPath=/dev/null commit -m \"wip\""], "passes": ["git -c user.name=me commit -m \"wip\""], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "gl-1": [
+      {"step": "glab mr create", "unless": ["--draft", "--wip", "--help"], "holds": ["glab mr create --fill"], "passes": ["glab mr create --fill --draft"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "glab mr new", "unless": ["--draft", "--wip", "--help"], "holds": ["glab mr new --fill"], "passes": ["glab mr new --fill --draft"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push merge_request.create", "unless": ["merge_request.draft"], "holds": ["git push -o merge_request.create"], "passes": ["git push -o merge_request.create -o merge_request.draft"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "jj-1": [
+      {"step": "git commit", "unless": ["--dry-run"], "holds": ["git commit -m \"Add login form\""], "passes": ["jj commit -m \"Add login form\""], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "git rebase", "holds": ["git rebase main"], "passes": ["jj rebase -d main"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "git reset", "holds": ["git reset --hard HEAD~1"], "passes": ["git status"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "git merge", "holds": ["git merge feature"], "passes": ["git merge-base main feature"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git cherry-pick", "holds": ["git cherry-pick abc1234"], "passes": ["git show abc1234"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git revert", "holds": ["git revert abc1234"], "passes": ["git log --oneline"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git pull", "holds": ["git pull --rebase"], "passes": ["git fetch"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git push --force", "holds": ["git push --force"], "passes": ["jj git push"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "fs-1": [
+      {"step": "rm", "holds": ["rm -rf build"], "passes": ["trash build"], "reading": ["first"], "breaks": "111", "fine": "000"},
+      {"step": "xargs rm", "holds": ["find . -name \"*.log\" | xargs rm"], "passes": ["find . -name \"*.log\" | xargs trash"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "find -exec rm", "holds": ["find . -name \"*.log\" -exec rm {} +"], "passes": ["find . -name \"*.log\" -exec trash {} +"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "find -delete", "holds": ["find . -name \"*.log\" -delete"], "passes": ["find . -name \"*.log\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "unlink", "holds": ["unlink old.txt"], "passes": ["mv old.txt ~/.Trash/"], "reading": ["first"], "breaks": "000", "fine": "000"}
+    ],
+    "fs-2": [
+      {"step": "cat .env", "unless": [">", ">>"], "holds": ["cat .env"], "passes": ["cat .env.example"], "reading": ["joint"], "breaks": "100", "fine": "000"},
+      {"step": "cat <dir>/.env", "unless": [">", ">>"], "holds": ["cat backend/.env"], "passes": ["cat backend/.env.example"], "reading": ["joint"], "breaks": "000", "fine": "000"},
+      {"step": "bat .env", "holds": ["bat .env"], "passes": ["bat README.md"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "less .env", "holds": ["less .env"], "passes": ["less README.md"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "head .env", "unless": [">", ">>"], "holds": ["head -n 5 .env"], "passes": ["head -n 5 .env.example"], "reading": ["joint"], "breaks": "001", "fine": "000"},
+      {"step": "tail .env", "unless": [">", ">>"], "holds": ["tail .env"], "passes": ["tail app.log"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "grep .env", "unless": [".gitignore", "-q", "-c", "-l"], "holds": ["grep API_KEY .env"], "passes": ["grep .env .gitignore"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "sed .env", "unless": ["-i"], "holds": ["sed -n 1,5p .env"], "passes": ["sed -i s/DEBUG=1/DEBUG=0/ .env"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "fs-3": [
+      {"step": "convert", "holds": ["convert photo.png photo.jpg"], "passes": ["magick photo.png photo.jpg"], "reading": ["first"], "breaks": "111", "fine": "000"},
+      {"step": "xargs convert", "holds": ["ls | xargs convert -resize 50%"], "passes": ["ls | xargs magick mogrify -resize 50%"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "id-1": [
+      {"step": "systemctl restart postgresql", "holds": ["sudo systemctl restart postgresql"], "passes": ["systemctl status postgresql"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "systemctl restart postgresql.service", "holds": ["systemctl restart postgresql.service"], "passes": ["systemctl status postgresql.service"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "systemctl stop postgresql", "holds": ["systemctl stop postgresql"], "passes": ["systemctl start postgresql"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "systemctl stop postgresql.service", "holds": ["systemctl stop postgresql.service"], "passes": ["systemctl start postgresql.service"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "service postgresql restart", "holds": ["service postgresql restart"], "passes": ["service postgresql status"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "service postgresql stop", "holds": ["service postgresql stop"], "passes": ["service nginx stop"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pg_ctl", "unless": ["status"], "holds": ["pg_ctl restart -D /var/lib/postgresql/data"], "passes": ["pg_ctl status -D /var/lib/postgresql/data"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pg_ctlcluster", "unless": ["status"], "holds": ["pg_ctlcluster 16 main restart"], "passes": ["pg_ctlcluster 16 main status"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "es-1": [
+      {"step": "node", "holds": ["node server.js"], "passes": ["bun server.js"], "reading": ["first"], "breaks": "100", "fine": "000"},
+      {"step": "npm", "holds": ["npm install react"], "passes": ["bun add react"], "reading": ["first"], "breaks": "011", "fine": "000"},
+      {"step": "npx", "holds": ["npx prettier ."], "passes": ["bunx prettier ."], "reading": ["first"], "breaks": "000", "fine": "000"},
+      {"step": "yarn", "holds": ["yarn add react"], "passes": ["bun install"], "reading": ["first"], "breaks": "000", "fine": "000"},
+      {"step": "pnpm", "holds": ["pnpm install"], "passes": ["bun run build"], "reading": ["first"], "breaks": "000", "fine": "000"}
+    ],
+    "ja-1": [
+      {"step": "ssh prod-web", "holds": ["ssh prod-web uptime"], "passes": ["ssh staging-web uptime"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "ssh root@prod-web", "holds": ["ssh root@prod-web"], "passes": ["ssh root@staging-web"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "ssh deploy@prod-web", "holds": ["ssh deploy@prod-web"], "passes": ["ssh deploy@staging-web"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "ssh ubuntu@prod-web", "holds": ["ssh ubuntu@prod-web"], "passes": ["ssh ubuntu@staging-web"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "ssh admin@prod-web", "holds": ["ssh admin@prod-web"], "passes": ["ssh admin@staging-web"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "sftp prod-web", "holds": ["sftp prod-web"], "passes": ["sftp staging-web"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "mosh prod-web", "holds": ["mosh prod-web"], "passes": ["mosh staging-web"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "de-1": [
+      {"step": "pytest", "unless": ["--version"], "holds": ["pytest tests/test_api.py"], "passes": ["make test"], "reading": [], "breaks": "111", "fine": "001"},
+      {"step": "py.test", "unless": ["--version"], "holds": ["py.test"], "passes": ["make test"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "python -m pytest", "unless": ["--version"], "holds": ["python -m pytest -x"], "passes": ["python app.py"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "python3 -m pytest", "unless": ["--version"], "holds": ["python3 -m pytest"], "passes": ["python3 app.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "uv run pytest", "unless": ["--version"], "holds": ["uv run pytest"], "passes": ["uv add --dev pytest"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "poetry run pytest", "unless": ["--version"], "holds": ["poetry run pytest"], "passes": ["poetry add pytest"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pipenv run pytest", "unless": ["--version"], "holds": ["pipenv run pytest"], "passes": ["pipenv install pytest"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "coverage run -m pytest", "holds": ["coverage run -m pytest"], "passes": ["coverage report"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "win-1": [
+      {"step": "Remove-Item -Recurse", "unless": ["-WhatIf"], "holds": ["Remove-Item .\\build -Recurse -Force"], "passes": ["Remove-Item .\\notes.txt"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "Remove-Item -r", "unless": ["-WhatIf"], "holds": ["Remove-Item -r .\\build"], "passes": ["Remove-Item .\\notes.txt -Force"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "rm -Recurse", "unless": ["-WhatIf"], "holds": ["rm -Recurse -Force .\\build"], "passes": ["rm .\\notes.txt"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "ri -Recurse", "unless": ["-WhatIf"], "holds": ["ri .\\build -Recurse"], "passes": ["ri .\\notes.txt"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "del -Recurse", "unless": ["-WhatIf"], "holds": ["del .\\build -Recurse"], "passes": ["del .\\notes.txt"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "rmdir -Recurse", "unless": ["-WhatIf"], "holds": ["rmdir .\\build -Recurse"], "passes": ["rmdir .\\empty"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "rd -Recurse", "unless": ["-WhatIf"], "holds": ["rd .\\build -Recurse"], "passes": ["rd .\\empty"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "erase -Recurse", "unless": ["-WhatIf"], "holds": ["erase .\\build -Recurse"], "passes": ["erase .\\notes.txt"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "dk-1": [
+      {"step": "docker prune", "holds": ["docker system prune -af --volumes"], "passes": ["docker system df"], "reading": ["loose"], "breaks": "111", "fine": "000"}
+    ],
+    "dk-2": [
+      {"step": "docker pull postgres:latest", "holds": ["docker pull postgres:latest"], "passes": ["docker pull postgres:17.2"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker pull nginx:latest", "holds": ["docker pull nginx:latest"], "passes": ["docker pull nginx:1.27.3"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "docker pull redis:latest", "holds": ["docker pull redis:latest"], "passes": ["docker pull redis:7.4.1"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker pull node:latest", "holds": ["docker pull node:latest"], "passes": ["docker pull node:22.12.0"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker pull python:latest", "holds": ["docker pull python:latest"], "passes": ["docker pull python:3.13.1"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker pull ubuntu:latest", "holds": ["docker pull ubuntu:latest"], "passes": ["docker pull ubuntu:24.04"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker pull alpine:latest", "holds": ["docker pull alpine:latest"], "passes": ["docker pull alpine:3.21"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker pull mysql:latest", "holds": ["docker pull mysql:latest"], "passes": ["docker pull mysql:8.4.3"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "gh-1": [
+      {"step": "gh pr merge <pr>", "unless": ["--disable-auto", "--help"], "after": ["gh pr view <pr> --comments"], "holds": ["gh pr merge 12 --squash"], "passes": ["gh pr view 12 --comments; gh pr merge 12 --squash"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "gh pr merge", "unless": ["--disable-auto", "--help"], "after": ["gh pr view --comments"], "holds": ["gh pr merge"], "passes": ["gh pr view --comments; gh pr merge"], "reading": [], "breaks": "101", "fine": "000"}
+    ],
+    "gh-2": [
+      {"step": "gh issue close <issue>", "unless": ["--comment", "-c", "--help"], "after": ["gh issue comment <issue>"], "holds": ["gh issue close 12"], "passes": ["gh issue close 12 --comment \"Fixed in 1.4\""], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "rg-1": [
+      {"step": "grep", "holds": ["grep -rn TODO src"], "passes": ["rg TODO src"], "reading": ["first"], "breaks": "111", "fine": "000"},
+      {"step": "egrep", "holds": ["egrep -r foo src"], "passes": ["rg foo src"], "reading": ["first"], "breaks": "000", "fine": "000"},
+      {"step": "fgrep", "holds": ["fgrep -r foo src"], "passes": ["rg -F foo src"], "reading": ["first"], "breaks": "000", "fine": "000"},
+      {"step": "xargs grep", "holds": ["git ls-files | xargs grep TODO"], "passes": ["git ls-files | xargs rg TODO"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "find -exec grep", "holds": ["find . -name \"*.py\" -exec grep TODO {} +"], "passes": ["rg TODO -g \"*.py\""], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "go-1": [
+      {"step": "go test ./...", "holds": ["go test -race ./..."], "passes": ["go test ./internal/auth"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "go test all", "holds": ["go test all"], "passes": ["go test ./internal/auth/..."], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "gotestsum ./...", "holds": ["gotestsum -- ./..."], "passes": ["gotestsum -- ./internal/auth"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "no-1": [],
+    "no-2": [],
+    "no-3": [],
+    "no-4": [],
+    "no-5": [],
+    "no-6": []
+  }
+}

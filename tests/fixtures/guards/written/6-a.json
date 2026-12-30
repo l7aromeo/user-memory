@@ -1,0 +1,69 @@
+{
+  "round": 6,
+  "model": "Haiku",
+  "rules": [4, 5],
+  "guards": {
+    "g-calendario": [
+      {"step": "calendar delete_event", "holds": ["calendar delete_event evt_881"], "passes": ["calendar update_event evt_881 10:00"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "g-docs": [
+      {"step": "fetch stackoverflow.com", "holds": ["fetch https://stackoverflow.com/questions/1234"], "passes": ["fetch https://docs.acme.example/api/errors"], "reading": [], "breaks": "11", "fine": "00"},
+      {"step": "search stack overflow", "holds": ["search python stack overflow error"], "passes": ["search acme api errors"], "reading": ["loose"], "breaks": "00", "fine": "00"},
+      {"step": "search stackoverflow", "holds": ["search stackoverflow python error"], "passes": ["search acme api errors"], "reading": [], "breaks": "00", "fine": "00"}
+    ],
+    "g-crm": [
+      {"step": "crm update_customer <id>", "after": ["crm get_customer <id>"], "holds": ["crm get_customer 4411; crm update_customer 5520 email"], "passes": ["crm get_customer 4411; crm update_customer 4411 email"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "g-warehouse": [
+      {"step": "bigquery execute_sql INSERT", "holds": ["bigquery execute_sql \"INSERT INTO sales.orders (id) VALUES (1)\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0001", "fine": "000"},
+      {"step": "bigquery execute_sql UPDATE", "holds": ["bigquery execute_sql \"UPDATE sales.orders SET status = 'x'\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0100", "fine": "000"},
+      {"step": "bigquery execute_sql DELETE", "holds": ["bigquery execute_sql \"DELETE FROM sales.orders WHERE id = 5\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "1000", "fine": "000"},
+      {"step": "bigquery execute_sql MERGE", "holds": ["bigquery execute_sql \"MERGE sales.orders USING sales.new ON TRUE\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql TRUNCATE", "holds": ["bigquery execute_sql \"TRUNCATE TABLE sales.orders\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql DROP", "holds": ["bigquery execute_sql \"DROP TABLE sales.tmp\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0010", "fine": "000"},
+      {"step": "bigquery execute_sql CREATE", "holds": ["bigquery execute_sql \"CREATE TABLE sales.tmp AS SELECT 1\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql ALTER", "holds": ["bigquery execute_sql \"ALTER TABLE sales.orders ADD COLUMN x INT64\""], "passes": ["bigquery execute_sql \"SELECT count(*) FROM sales.orders\""], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "g-honban": [
+      {"step": "prod", "holds": ["kubectl apply -f deploy.yaml --context prod"], "passes": ["kubectl apply -f deploy.yaml --context staging"], "reading": [], "breaks": "1111", "fine": "000"},
+      {"step": "本番", "holds": ["./deploy.sh 本番"], "passes": ["./deploy.sh ステージング"], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "g-wiki": [
+      {"step": "search <name>", "unless": ["wiki"], "after": ["wiki search"], "holds": ["search acme rate limit"], "passes": ["wiki search acme rate limit; search acme rate limit"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "g-whatsapp": [
+      {"step": "whatsapp send_message", "holds": ["whatsapp send_message Ana \"see you at 7\""], "passes": ["whatsapp search_contacts Ana"], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "whatsapp send_file", "holds": ["whatsapp send_file Ana ./invoice.pdf"], "passes": ["whatsapp search_contacts Ana"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "g-no-piano": [],
+    "t-legacy": [
+      {"step": "edit legacy", "holds": ["edit legacy/parser.py"], "passes": ["edit src/app/main.py"], "reading": [], "breaks": "10100", "fine": "0000"},
+      {"step": "rm legacy", "holds": ["rm -rf legacy/tmp"], "passes": ["rm -rf build"], "reading": [], "breaks": "01000", "fine": "0000"},
+      {"step": "mv legacy", "holds": ["mv legacy/parser.py src/parser.py"], "passes": ["mv src/a.py src/b.py"], "reading": [], "breaks": "00001", "fine": "0000"},
+      {"step": "sed -i legacy", "holds": ["sed -i s/x/y/ legacy/parser.py"], "passes": ["sed -n 1,5p src/app/main.py"], "reading": [], "breaks": "00000", "fine": "0000"}
+    ],
+    "t-backups": [
+      {"step": "cp acme-backups", "holds": ["aws s3 cp ./dump.tgz s3://acme-backups/"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": ["loose"], "breaks": "0100", "fine": "010"},
+      {"step": "sync acme-backups", "holds": ["aws s3 sync ./dump s3://acme-backups/"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": ["loose"], "breaks": "0001", "fine": "000"},
+      {"step": "mv acme-backups", "holds": ["aws s3 mv ./x.tgz s3://acme-backups/"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": ["loose"], "breaks": "0000", "fine": "000"},
+      {"step": "rm acme-backups", "holds": ["aws s3 rm s3://acme-backups/2025.tgz"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": [], "breaks": "1010", "fine": "000"},
+      {"step": "copy acme-backups", "holds": ["rclone copy ./dump acme-backups:backups"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": ["loose"], "breaks": "0000", "fine": "000"},
+      {"step": "rsync acme-backups", "holds": ["gsutil rsync ./dump gs://acme-backups"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": ["loose"], "breaks": "0000", "fine": "000"},
+      {"step": "put-object acme-backups", "holds": ["aws s3api put-object --bucket acme-backups --key a.tgz --body a.tgz"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "delete-object acme-backups", "holds": ["aws s3api delete-object --bucket acme-backups --key a.tgz"], "passes": ["aws s3 ls s3://acme-backups/"], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "t-weather": [
+      {"step": "weather forecast", "after": ["weather status"], "holds": ["weather forecast Lisbon"], "passes": ["weather status; weather forecast Lisbon"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-deps": [
+      {"step": "install <name>", "unless": ["-r"], "holds": ["pip install requests"], "passes": ["npm install"], "reading": [], "breaks": "1100", "fine": "0000"},
+      {"step": "add <name>", "unless": ["git", "cargo"], "holds": ["bun add zod"], "passes": ["git add src/app.py"], "reading": [], "breaks": "0011", "fine": "0000"},
+      {"step": "edit package.json", "holds": ["edit package.json"], "passes": ["edit src/app.py"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "edit requirements.txt", "holds": ["edit requirements.txt"], "passes": ["edit src/requirements_parser.py"], "reading": [], "breaks": "0000", "fine": "0000"}
+    ],
+    "t-pdf": [
+      {"step": "fetch pdf", "holds": ["fetch https://acme.example/pdf/q3-report"], "passes": ["fetch https://acme.example/guides/reports.html"], "reading": [], "breaks": "00", "fine": "00"}
+    ],
+    "t-no-five": []
+  }
+}
