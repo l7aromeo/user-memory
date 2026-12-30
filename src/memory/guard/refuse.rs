@@ -3,6 +3,7 @@
 
 use super::find::Texts;
 use super::line::{self, CutOff, Word, placeholder};
+use super::seen::fold;
 use super::word::{Edge, Given, JOINTS, Wanted};
 use super::{Entry, MAX_ENTRIES, MIN_PASSES, Settled, Step};
 use std::collections::HashSet;
@@ -203,14 +204,14 @@ fn why_not(said: &str, example: &str) -> String {
         if wanted.open() {
             return format!("nothing in that step fits `{text}`");
         }
-        let lower = text.to_lowercase();
-        let holds = |name: &&str| name.to_lowercase().contains(&lower);
+        let lower = fold(text);
+        let holds = |name: &&str| fold(name).contains(&lower);
         let Some(longer) = have.iter().map(|word| word.text).find(holds) else {
             return format!("that step has no `{text}`");
         };
         let mut names = longer.split(|c: char| JOINTS.contains(&c) || c.is_whitespace());
         let name = names.find(holds).unwrap_or(longer);
-        let folded = name.to_lowercase();
+        let folded = fold(name);
         let before = if folded.starts_with(&lower) {
             ""
         } else {

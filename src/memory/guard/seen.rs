@@ -15,8 +15,7 @@ const MIN_BITS: usize = 1 << 11;
 /// The bits kept for each byte of a command's words, between those two.
 const BITS_PER_BYTE: usize = 16;
 
-/// The runs of two and of three bytes in a command's words, whatever their
-/// letter case. Two runs may share a bit, so a hit says "maybe" and a miss
+/// The runs of two and of three bytes in a command's folded words. Two runs may share a bit, so a hit says "maybe" and a miss
 /// says "no".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Seen(Vec<u64>);
@@ -52,11 +51,20 @@ impl Seen {
     }
 }
 
-/// `text` as words are compared, one letter at a time: in lower case, with
-/// the form Greek gives its sigma at a word's end as any other.
+/// `text` as words are compared, one letter at a time ([`folded`]).
 pub(super) fn fold(text: &str) -> String {
-    let lower = text.chars().flat_map(char::to_lowercase);
-    lower.map(|c| if c == 'ς' { 'σ' } else { c }).collect()
+    text.chars().flat_map(folded).collect()
+}
+
+/// `c` as it is compared: in lower case, with the form Greek gives its sigma
+/// at a word's end as any other, and what parts the folders of a path the
+/// same on every system.
+pub(super) fn folded(c: char) -> impl Iterator<Item = char> {
+    c.to_lowercase().map(|c| match c {
+        'ς' => 'σ',
+        '\\' => '/',
+        c => c,
+    })
 }
 
 /// The runs in a folded text, each as a number below [`MAX_BITS`], spread

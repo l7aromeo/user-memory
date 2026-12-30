@@ -1,7 +1,7 @@
 //! One word of a guard against one word of a step.
 
 use super::line::{Role, Word, goes_on, in_word, is_flag, is_text, placeholder};
-use super::seen;
+use super::seen::{self, folded};
 use std::str::Chars;
 
 /// The marks that join names into one word: a path, a list, a setting, an
@@ -156,8 +156,7 @@ impl Wanted {
         });
         let flag = text.starts_with('-');
         let spaced = word.contains(char::is_whitespace);
-        text == word
-            || !flag && text.to_lowercase() == word.to_lowercase()
+        after(word, 0, text, !flag) == Some(word.len())
             || !spaced
                 && (self.stands_in(word, text, edge)
                     || glued(word).is_some_and(|value| self.stands_in(value, text, edge))
@@ -230,7 +229,8 @@ impl Wanted {
             };
             let end = end.unwrap_or(at);
             if let Piece::Placeholder(name) = piece {
-                found.set(name, &word[at..end]);
+                // The same path, whichever system's way it is written.
+                found.set(name, &word[at..end].replace(FOLDERS, "/"));
             }
             at = end;
         }
@@ -367,12 +367,14 @@ fn places(text: &str) -> impl Iterator<Item = usize> {
     text.char_indices().map(|(at, _)| at).chain([text.len()])
 }
 
-/// Where `text` ends in `word` when it stands at `at`.
+/// Where `text` ends in `word` when it stands at `at`. Without `fold`, as
+/// for an option, letter case counts.
 fn after(word: &str, at: usize, text: &str, fold: bool) -> Option<usize> {
     let mut chars = word[at..].chars();
     for wanted in text.chars() {
         let c = chars.next()?;
-        if c != wanted && !(fold && c.to_lowercase().eq(wanted.to_lowercase())) {
+        let folders = FOLDERS.contains(&c) && FOLDERS.contains(&wanted);
+        if c != wanted && !folders && !(fold && folded(c).eq(folded(wanted))) {
             return None;
         }
     }
