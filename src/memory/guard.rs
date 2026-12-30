@@ -23,7 +23,7 @@ pub(crate) use kind::Kind;
 pub(crate) use refuse::{Refusal, advice};
 pub(crate) use word::{Edge, Given};
 
-use find::{Look, Texts};
+use find::{Look, Shown, Texts};
 use line::{Part, Role};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -113,6 +113,9 @@ pub(crate) struct Settled {
     /// has its words inside a text. Otherwise a guard on `cat .env` would
     /// stop every file written with one that names `.env`.
     texts: Texts,
+    /// An `unless` in another text than the words of `step` counts too,
+    /// since a `passes` example is fine only by one.
+    apart: bool,
     words: Words,
 }
 
@@ -129,7 +132,15 @@ impl Settled {
         let mut closest: Option<Vec<usize>> = None;
         let mut fewest: Option<Vec<usize>> = None;
         for reading in Reading::all(entry)? {
-            let settled = Self::read(entry, reading, &holds)?;
+            let mut settled = Self::read(entry, reading, &holds)?;
+            let right = |settled: &Self| {
+                holds.iter().all(|step| settled.breaks(step, &[]))
+                    && !passes.iter().any(|step| settled.breaks(step, &[]))
+            };
+            if !right(&settled) && reading.quoted_clears {
+                settled.apart = true;
+                settled.apart = right(&settled);
+            }
             let wrong = |steps: &[Step], held: bool| -> Vec<usize> {
                 let steps = steps.iter().enumerate();
                 steps
@@ -166,6 +177,7 @@ impl Settled {
             entry: entry.clone(),
             reading,
             texts: Texts::None,
+            apart: false,
             words: Words::read(entry, reading.star)?,
         };
         let mut shown_with = |texts| {
@@ -193,19 +205,47 @@ impl Settled {
                 if span[1..].iter().any(|part| !part.piped) {
                     return false;
                 }
-                let mut given = Given::default();
-                for (wanted, part) in wanted.iter().zip(span) {
-                    match find::fits(wanted, part, self.reading, self.texts) {
-                        Some(found) => given.add(&found),
-                        None => return false,
-                    }
+                let judge = |shown| self.judge(&step.parts[..at], span, earlier, shown);
+                let Some(whole) = judge(Shown::All) else {
+                    return false;
+                };
+                let texts = match span {
+                    [part] if !self.apart => self.texts.places_in(part),
+                    _ => Vec::new(),
+                };
+                // One text is all there is to look at.
+                if texts.len() < 2 || judge(Shown::None).is_some() {
+                    return whole;
                 }
-                !self.cleared(span)
-                    && !earlier.iter().any(|taken| taken.agrees(&given))
-                    && !self
-                        .taken_in(&step.parts[..at])
-                        .any(|taken| taken.agrees(&given))
+                let each = texts.into_iter();
+                let each: Vec<bool> = each.filter_map(|at| judge(Shown::One(at))).collect();
+                // The words may also stand in several texts together.
+                if each.is_empty() {
+                    whole
+                } else {
+                    each.contains(&true)
+                }
             })
+    }
+
+    /// Whether the commands of `span` break the rule with the texts that are
+    /// `shown`; `None` when they don't hold its words.
+    fn judge(
+        &self,
+        before: &[Part],
+        span: &[Part],
+        earlier: &[Given],
+        shown: Shown,
+    ) -> Option<bool> {
+        let mut given = Given::default();
+        for (wanted, part) in self.words.step.iter().zip(span) {
+            given.add(&find::fits(wanted, part, self.reading, self.texts, shown)?);
+        }
+        Some(
+            !self.cleared(span, shown)
+                && !earlier.iter().any(|taken| taken.agrees(&given))
+                && !self.taken_in(before).any(|taken| taken.agrees(&given)),
+        )
     }
 
     /// What `step` gives the placeholders of each `after` it takes: kept
@@ -217,14 +257,15 @@ impl Settled {
     fn taken_in(&self, parts: &[Part]) -> impl Iterator<Item = Given> {
         let after = self.words.after.iter();
         after.flat_map(move |after| {
-            parts
-                .iter()
-                .filter_map(move |part| find::fits(after, part, self.reading, self.texts))
+            parts.iter().filter_map(move |part| {
+                find::fits(after, part, self.reading, self.texts, Shown::All)
+            })
         })
     }
 
-    /// Whether an `unless` makes the commands of `span` fine.
-    fn cleared(&self, span: &[Part]) -> bool {
+    /// Whether an `unless` makes the commands of `span` fine, in their own
+    /// words or in a text that is `shown`.
+    fn cleared(&self, span: &[Part], shown: Shown) -> bool {
         let Reading {
             edge,
             quoted_clears,
@@ -239,7 +280,7 @@ impl Settled {
         };
         self.words.unless.iter().any(|unless| {
             span.iter().any(|part| {
-                let mut words = self.texts.words_of(part);
+                let mut words = self.texts.words_of(part, shown);
                 for word in words.iter_mut().filter(|word| word.role != Role::Document) {
                     word.role = Role::Own;
                 }
@@ -260,6 +301,14 @@ impl Reading {
         first: false,
         quoted_clears: false,
         star: false,
+    };
+
+    /// The first word too may stand inside a text, and then what makes the
+    /// step fine may as well.
+    const IN_TEXT: Self = Self {
+        quoted: true,
+        quoted_clears: true,
+        ..Self::PLAIN
     };
 
     /// How several words are read, or one with an `unless`, which is a thing
@@ -295,10 +344,7 @@ impl Reading {
             first: true,
             ..Self::PLAIN
         },
-        Self {
-            quoted: true,
-            ..Self::PLAIN
-        },
+        Self::IN_TEXT,
     ];
 
     /// How one word alone is read: likelier a mention than a use unless it
@@ -313,10 +359,7 @@ impl Reading {
             edge: Edge::Joint,
             ..Self::PLAIN
         },
-        Self {
-            quoted: true,
-            ..Self::PLAIN
-        },
+        Self::IN_TEXT,
     ];
 
     /// How an entry may be read, the likeliest first. Between two likely

@@ -1,6 +1,6 @@
 //! The words of a guard in one command of a step.
 
-use super::line::{Part, Role, Word};
+use super::line::{Part, Role, Word, is_text};
 use super::word::{Edge, FOLDERS, Given, Wanted, glued, has_letter};
 
 /// How a guard's words are read. The examples settle it
@@ -45,11 +45,41 @@ impl Texts {
     }
 
     /// The words of a command, and the here-documents it reads when they
-    /// count.
-    pub(super) fn words_of(self, part: &Part) -> Vec<Word<'_>> {
+    /// count. A text that isn't `shown` keeps its place as an empty word.
+    pub(super) fn words_of(self, part: &Part, shown: Shown) -> Vec<Word<'_>> {
         let documents = part.documents().filter(|_| self.has_documents());
-        part.words().chain(documents).collect()
+        let mut words: Vec<Word<'_>> = part.words().chain(documents).collect();
+        for (at, word) in words.iter_mut().enumerate() {
+            let hidden = match shown {
+                Shown::All => false,
+                Shown::None => true,
+                Shown::One(shown) => at != shown,
+            };
+            if hidden && is_text(word.text) {
+                word.text = "";
+            }
+        }
+        words
     }
+
+    /// Where the texts a command carries stand among its words.
+    pub(super) fn places_in(self, part: &Part) -> Vec<usize> {
+        let words = self.words_of(part, Shown::All).into_iter().enumerate();
+        words
+            .filter(|(_, word)| is_text(word.text))
+            .map(|(at, _)| at)
+            .collect()
+    }
+}
+
+/// Which of the texts a command carries, in quotes or as here-documents, are
+/// looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Shown {
+    All,
+    None,
+    /// The one at this place among its words.
+    One(usize),
 }
 
 /// What a command gives the placeholders of `wanted`, when it holds its
@@ -59,13 +89,14 @@ pub(super) fn fits(
     part: &Part,
     reading: Reading,
     texts: Texts,
+    shown: Shown,
 ) -> Option<Given> {
     let documents = texts.has_documents();
     let mut each = wanted.iter();
     if !each.all(|wanted| part.may_have(&wanted.runs, documents)) {
         return None;
     }
-    let words = texts.words_of(part);
+    let words = texts.words_of(part, shown);
     let in_text = texts != Texts::None;
     let Reading {
         quoted,
@@ -249,7 +280,7 @@ pub(super) fn follows(
         if let Some(from) = text_at
             && start < words.len()
         {
-            if quoted && let Some(further) = part.inside(words[start], from) {
+            if quoted && let Some(further) = part.further_in(words[start], from, given, edge) {
                 text_at = Some(further);
                 continue;
             }

@@ -346,8 +346,11 @@ user is never asked about it. It is a list of at most 8 entries (CLI
   ones to let through.
 
 A step is one line of words: a shell command as typed, or a tool's name
-with its values. `<name>` stands for any text. `[]` says that no step can
-show the rule broken.
+with its values. `<name>` stands for any text, and in a quoted text or a
+here-document for one word of it. Each such text is judged by itself: in
+`psql -c 'DELETE FROM a' -c 'SELECT 1 WHERE b'` the `WHERE` makes no
+`DELETE FROM` fine, unless a `passes` example shows that it does. `[]` says
+that no step can show the rule broken.
 
 Every entry is tried on its own examples, and one that gets them wrong is
 not kept: the reply says which word failed and what to write instead. In

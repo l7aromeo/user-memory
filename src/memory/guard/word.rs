@@ -279,6 +279,40 @@ impl Wanted {
         }
         find_word(word.text, &self.text, start).filter(|&end| end > 0)
     }
+
+    /// Where it ends inside a quoted text whose words up to `start` are
+    /// taken. A word with a placeholder is there the first one that fits,
+    /// without the marks around it.
+    pub(super) fn further_in(
+        &self,
+        word: Word<'_>,
+        start: usize,
+        given: &mut Given,
+        edge: Edge,
+    ) -> Option<usize> {
+        if !self.open() {
+            return self.inside(word, start);
+        }
+        if !self.stands_for(word.role) || !is_text(word.text) {
+            return None;
+        }
+        let mut at = start;
+        for piece in word.text[start..].split_inclusive(char::is_whitespace) {
+            let from = at + piece.len() - piece.trim_start_matches(around_word).len();
+            let name = piece.trim_matches(around_word);
+            at += piece.len();
+            if !name.is_empty() && self.fills(bare(name), given, edge) {
+                return Some(from + name.len());
+            }
+        }
+        None
+    }
+}
+
+/// Whether `c` only sets a word of a text apart: white space, a quote, a
+/// bracket or a mark between two parts of it.
+fn around_word(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\'' | '"' | '`' | '(' | ')' | ',' | ';')
 }
 
 /// How long one short option is: `-r`.
