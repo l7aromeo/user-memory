@@ -2079,6 +2079,7 @@ dependencies = [
  "syn 3.0.10",
  "tempfile",
  "tokio",
+ "unicode-normalization",
  "uuid",
  "windows",
  "windows-registry",
