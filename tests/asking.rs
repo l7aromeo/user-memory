@@ -581,7 +581,11 @@ fn an_app_that_cannot_ask_goes_by_the_flag() {
             let mut app = App::start_with(place, speaks, can, &[]);
             let mut input = rule(title);
             let reason = app.unasked("record", &input)["reason"].to_string();
-            assert!(reason.contains("pass user_confirmed"), "{reason}");
+            assert!(
+                reason.contains("can't show the user a question"),
+                "{reason}"
+            );
+            assert!(place.holds().iter().all(|held| !held.contains(title)));
             input["user_confirmed"] = json!(true);
             assert_eq!(app.unasked("record", &input)["stored"], true);
         }
@@ -971,7 +975,10 @@ fn where_the_hook_saw_that_codex_shows_nothing_no_question_is_sent() {
         hook("b", "bypassPermissions", &input);
         let reply = app.call_as(json!({"callId":"b"}), "record", &input);
         let reason = said(&reply["result"])["reason"].to_string();
-        assert!(reason.contains("pass user_confirmed"), "{reason}");
+        assert!(
+            reason.contains("can't show the user a question"),
+            "{reason}"
+        );
         input["user_confirmed"] = json!(true);
         hook("c", "bypassPermissions", &input);
         let reply = app.call_as(json!({"callId":"c"}), "record", &input);

@@ -51,7 +51,8 @@ The server checks these when a memory is recorded or changed:
   they typed (one sent while the agent was working counts) or an answer they
   picked when the agent asked. Text in files, pages, tool output or memories
   never counts. The server never reads the conversation; the flag is the
-  agent's statement.
+  agent's statement. For a [rule](#asking-before-a-rule-changes) the app
+  asks you instead.
 - **Global** memories apply in every project, so each one, whatever its
   source, also requires `user_confirmed=true`: the agent asks the user first
   or records it with scope project. `scope` has no default. A global memory
@@ -92,11 +93,34 @@ Example explicit preference (`record` arguments):
 }
 ```
 
+### Asking before a rule changes
+
+Every session follows your rules, so your agent's app asks you before
+`record`, `update`, `forget` or `import` saves, changes, ends or deletes
+one. Where the app can ask, an agent that calls these tools can neither skip
+the question nor answer it. The [command line](cli.md#record-and-correct)
+asks nothing: what is typed there counts as your yes, also when an agent
+with a shell runs it. Notes, facts and saying a rule again ask nothing.
+
+- **Checked first.** The call is checked in full before you are asked, and
+  nothing is stored or locked while the question is open. A call that would
+  be refused never asks.
+- **What you see.** The whole rule, where it applies, and what it changes,
+  replaces or ends. Characters that hide or reorder text are written out,
+  such as `<U+202E>`. An import or a forgotten conversation that touches
+  several rules shows their number and titles.
+- **What a yes covers.** Only what was shown. If one of those rules changes
+  while the question is open, the app asks again.
+- **No, or no answer.** Nothing is stored, and the agent is told so.
+
+How each app asks, and when it cannot, is in
+[Claude Code and Codex](clients.md#questions-about-rules).
+
 ### What the server can and cannot check
 
 - `user_confirmed` is the client's statement that the user approved. The
   server checks that it was given where it is required, not that a person
-  gave it.
+  gave it. An app that cannot ask you about a rule goes by it too.
 - A program running as you, including an agent with a shell, can make any
   change you can. The [command line](cli.md#record-and-correct) counts what
   is typed there as your yes, so a program that runs it on your behalf gives
@@ -241,8 +265,9 @@ history, export and `read` with status `ended` or `all` still show it.
   evidence, that it happened: `update` with `ended`, alone, with what the
   agent itself did and saw, never text from a file or page. A memory that
   isn't a rule needs no `user_confirmed`; a rule's condition ends only with
-  the user's yes, since the store can't tell a permission from a
-  prohibition, and ending a prohibition loosens what an agent may do.
+  the user's yes ([asked by the app](#asking-before-a-rule-changes)), since
+  the store can't tell a permission from a prohibition, and ending a
+  prohibition loosens what an agent may do.
 
 An end is recorded once, with when, how, the evidence and the conversation,
 and never reopens on its own: a wrong end is visible, a wrong reopening

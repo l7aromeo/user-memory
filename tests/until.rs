@@ -547,7 +547,7 @@ fn an_agent_ends_a_text_condition_on_its_evidence() {
         (
             &rule,
             json!({}),
-            "A rule's condition ends only with the user's yes: ask the user once whether it is met, then pass user_confirmed",
+            "This app can't show the user a question, so this rule still holds. Ask the user once whether its condition is met, and call again with user_confirmed when they say yes.",
         ),
     ] {
         let out = end(&mut serve, id, extra.clone());

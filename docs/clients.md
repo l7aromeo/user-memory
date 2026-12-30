@@ -22,7 +22,7 @@ An agent learns from six layers:
    memory, and the recording rules, including that the user's preferences
    and lessons about a project's code that its repository does not state
    belong in user-memory (lessons with scope project) rather than the
-   client's own memory files, that a global memory needs the user's yes,
+   client's own memory files, that the app asks before a rule is saved,
    to link another repository the session works in, and to end a memory it
    read once its work meets the memory's condition.
 2. **Tool and parameter descriptions**, read when the agent looks at a tool:
@@ -134,17 +134,17 @@ them once:
 | `SessionStart` (compact) | `working-set` | what the context worked with before the compaction ([after compaction](how-it-works.md#after-compaction)) |
 | `UserPromptSubmit` | `prompt-submit` | a notice when something changed, [below](#changes-during-a-session), then what the prompt matches ([recall](how-it-works.md#recall-during-the-task)); it sends the session's [use](how-it-works.md#the-index-at-session-start) since its last prompt |
 | `SubagentStart` | `subagent-start` | the project rules and the most-used part, [below](#rules-for-subagents), then what the subagent's task matches |
-| `PreToolUse` | `pre-tool-use` | for a shell command that names a memory's passage strongly, a deny whose reason shows it, once ([held back](how-it-works.md#held-back-before-it-runs)); otherwise nothing. It keeps the task of a call that starts a subagent for that subagent's start |
+| `PreToolUse` | `pre-tool-use` | for a shell command that names a memory's passage strongly, a deny whose reason shows it, once ([held back](how-it-works.md#held-back-before-it-runs)); in Claude Code, for a call that touches a rule, [the question about it](#questions-about-rules); otherwise nothing. It keeps the task of a call that starts a subagent for that subagent's start |
 | `PostToolUse`, and Claude Code's `PostToolUseFailure` | `post-tool-use` | what the call matches ([recall](how-it-works.md#recall-during-the-task)); after user-memory's `read`, `record`, `update` or `search`, nothing, and it notes the memories they returned, stored or changed |
 | Claude Code's `PreCompact` | `pre-compact` | asks the compaction's summary to keep the ids and titles of what the context worked with ([after compaction](how-it-works.md#after-compaction)) |
 
 Claude Code's `PreToolUse` hook runs for the tools it acts on:
 `^(Bash|PowerShell|Monitor|Agent|Task|SendMessage|mcp__.+__(record|update|forget|import))$`.
-Codex's runs before every tool call (matcher `*`), and the binary decides by the tool's name: Codex
-asks for a new review whenever a hook's matcher changes, and the binary can
-change its list in a release without one. For a tool it does not act on,
-the hook reads its input and exits, printing nothing, in a few
-milliseconds.
+Codex's runs before every tool call (matcher `*`), and the binary decides
+by the tool's name: Codex asks for a new review whenever a hook's matcher
+changes, and the binary can change its list in a release without one. For a
+tool it does not act on, the hook reads its input and exits, printing
+nothing, in a few milliseconds.
 
 The Claude Code set as setup writes it is in
 [examples/claude-hooks.json](../examples/claude-hooks.json); the first two
@@ -158,6 +158,48 @@ entries:
    "hooks": [{"type": "command", "command": "'/Users/you/.local/bin/user-memory' prompt-submit --client claude",
               "timeout": 5}]}]}
 ```
+
+### Questions about rules
+
+Before an agent's call saves, changes, ends or deletes a rule, the app
+[asks you](memory-model.md#asking-before-a-rule-changes), once per call:
+
+- **Claude Code, when you wrote in the turn:** its normal permission prompt.
+  The `pre-tool-use` hook checks the call and adds what it would do, such as
+  "Save as your rule for every project?". With nobody there to answer
+  (`claude -p`), Claude Code refuses the call.
+- **Everywhere else:** a card with the question, which `user-memory serve`
+  sends through MCP (elicitation). That covers Codex, a turn that another
+  session or a background task started, and a hook that is not set up yet.
+  When nobody is there, Claude Code closes the card at once and nothing is
+  stored. In such a turn the hook skips Claude Code's own prompt for the
+  tool, in the modes `default` and `acceptEdits`, so only the card asks; a
+  deny or ask rule of yours still holds. It also takes `user_confirmed` out
+  of the call, so a `user-memory serve` from before 0.11.0, which has no
+  card, refuses it.
+
+Two questions show, the app's own and then the card, when:
+
+- a turn you did not write in meets an ask rule of yours for the tool, plan
+  mode, a hook that failed, or a proxy that does not forward `/question` to
+  the memory server ([server setup](server.md));
+- Codex asks before it runs `update`, `forget` or `import`, and before
+  `record` when texts go to an embeddings server on another machine. Answer
+  that one with "always", and only the card shows from then on.
+
+The agent's word (`user_confirmed`) decides, as it does for notes, when:
+
+- the app cannot show a question, or the memory server is from before
+  0.11.0;
+- the app answers it for you. With approval policy `never`, Codex shows
+  nothing and answers yes or no at once; an answer faster than a person can
+  read never counts as yours. To be asked about rules and nothing else, use
+  its `granular` policy with `mcp_elicitations = true`.
+
+An app that connects to a memory server directly, without `user-memory`
+on its machine, on MCP 2026-07-28 and over a slow connection is the one case
+where such an automatic yes can pass as yours: the server cannot tell the
+time on the way from time to read.
 
 ### Rules for subagents
 
