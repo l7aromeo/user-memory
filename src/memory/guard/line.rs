@@ -153,14 +153,18 @@ pub(super) fn is_unspaced(c: char) -> bool {
         && in_word(c)
 }
 
-/// Whether a word that ends in `edge` goes on in `next`, its neighbour in
-/// the text, on either side. Where one of them is written without spaces
-/// that can't be told, and it is taken to end: an allowed example corrects
-/// what is found too widely.
-pub(super) fn goes_on(edge: Option<char>, next: Option<char>) -> bool {
-    next.is_some_and(|next| {
-        is_joined(next) || in_word(next) && !is_unspaced(next) && !edge.is_some_and(is_unspaced)
-    })
+/// Whether a word that ends in `last` goes on in `next`, the character after
+/// it. A sign there stands on the word's own last letter.
+pub(super) fn goes_on(last: Option<char>, next: Option<char>) -> bool {
+    next.is_some_and(is_joined) || is_one_word(last, next)
+}
+
+/// Whether two characters side by side are of one word. Where one of them is
+/// written without spaces that can't be told, and a word is taken to end
+/// between them: an allowed example corrects what is found too widely.
+pub(super) fn is_one_word(one: Option<char>, other: Option<char>) -> bool {
+    let joins = |c: Option<char>| c.is_some_and(|c| in_word(c) && !is_unspaced(c));
+    joins(other) && !one.is_some_and(is_unspaced)
 }
 
 /// Whether `word` holds a text rather than a name: it has a space, or
