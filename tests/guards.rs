@@ -102,7 +102,6 @@ fn named(reading: Reading) -> Vec<&'static str> {
         ("quoted", reading.quoted),
         ("loose", reading.loose),
         ("joint", reading.edge == guard::Edge::Joint),
-        ("whole", reading.edge == guard::Edge::Whole),
         ("first", reading.first),
         ("quoted_clears", reading.quoted_clears),
         ("star", reading.star),

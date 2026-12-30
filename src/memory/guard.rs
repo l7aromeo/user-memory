@@ -216,44 +216,97 @@ impl Settled {
 }
 
 impl Reading {
-    /// How an entry may be read, the likeliest first.
+    /// The words where they are used: the next plain word right after the
+    /// first, whatever runs the command in front of it.
+    const PLAIN: Self = Self {
+        quoted: false,
+        loose: false,
+        edge: Edge::Dot,
+        first: false,
+        quoted_clears: false,
+        star: false,
+    };
+
+    /// How several words are read, or one with an `unless`, which is a thing
+    /// whose every other use breaks the rule. First come the readings that
+    /// change one word's own limits, then those that let other words stand
+    /// between, where `git push` is also found in `git stash push`, and last
+    /// quoted text, which more often mentions a thing than uses it.
+    const SEVERAL: [Self; 8] = [
+        Self::PLAIN,
+        Self {
+            quoted_clears: true,
+            ..Self::PLAIN
+        },
+        Self {
+            first: true,
+            ..Self::PLAIN
+        },
+        Self {
+            edge: Edge::Joint,
+            ..Self::PLAIN
+        },
+        Self {
+            loose: true,
+            ..Self::PLAIN
+        },
+        Self {
+            loose: true,
+            quoted_clears: true,
+            ..Self::PLAIN
+        },
+        Self {
+            loose: true,
+            first: true,
+            ..Self::PLAIN
+        },
+        Self {
+            quoted: true,
+            ..Self::PLAIN
+        },
+    ];
+
+    /// How one word alone is read: likelier a mention than a use unless it
+    /// opens the step. It has no order to loosen and no `unless`.
+    const ALONE: [Self; 4] = [
+        Self {
+            first: true,
+            ..Self::PLAIN
+        },
+        Self::PLAIN,
+        Self {
+            edge: Edge::Joint,
+            ..Self::PLAIN
+        },
+        Self {
+            quoted: true,
+            ..Self::PLAIN
+        },
+    ];
+
+    /// How an entry may be read, the likeliest first. Between two likely
+    /// readings the wider goes first: too wide, it stops an allowed
+    /// example, and too narrow it misses in silence. So a star is any text
+    /// before it is itself.
     ///
-    /// One word alone is likelier a mention than a use unless it opens the
-    /// step. With an `unless` it is a thing whose every other use breaks
-    /// the rule, so it is found wherever it stands, as several words are.
-    /// Between two likely readings the wider goes first: too wide, it stops
-    /// an allowed example, and too narrow it misses in silence.
+    /// Every reading is there for a guard that needs it. One more would
+    /// also be one more chance that a guard with the wrong words fits its
+    /// examples by accident.
     pub(crate) fn all(entry: &Entry) -> Result<Vec<Self>, Refusal> {
-        const NARROW_FIRST: [bool; 2] = [false, true];
-        const WIDE_FIRST: [bool; 2] = [true, false];
         let step = refuse::step_words(&entry.step, true)?;
         let alone = step.iter().map(Vec::len).sum::<usize>() == 1 && entry.unless.is_empty();
+        let order = if alone {
+            &Self::ALONE[..]
+        } else {
+            &Self::SEVERAL
+        };
         let starred =
             entry.step.contains('*') || entry.unless.iter().any(|text| text.contains('*'));
-        let stars = if starred { &WIDE_FIRST[..] } else { &[false] };
-        let firsts = if alone { WIDE_FIRST } else { NARROW_FIRST };
-        let mut all = Vec::new();
-        for &star in stars {
-            for quoted in NARROW_FIRST {
-                for loose in NARROW_FIRST {
-                    for edge in Edge::ALL {
-                        for first in firsts {
-                            for quoted_clears in NARROW_FIRST {
-                                all.push(Self {
-                                    quoted,
-                                    loose,
-                                    edge,
-                                    first,
-                                    quoted_clears,
-                                    star,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        Ok(all)
+        let any_text = order.iter().filter(|_| starred).map(|&reading| Self {
+            star: true,
+            ..reading
+        });
+        Ok(any_text.chain(order.iter().copied()).collect())
     }
 }
 
