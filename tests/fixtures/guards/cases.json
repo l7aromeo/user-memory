@@ -54,6 +54,11 @@
     {"name": "a file read in, as if it were named", "step": "cat .env", "holds": ["cat .env"], "passes": ["cat a.md", "cat .env.example"], "breaks": ["cat < .env", "cat -n <app/.env"], "fine": ["cat a > .env", "cat a >> app/.env"]},
     {"name": "a file written, not read", "step": "cat > notes", "holds": ["cat a > notes"], "passes": ["cat notes", "cat < notes"], "breaks": ["cat < a > notes"], "fine": ["cat a < notes", "cat notes > a"]},
     {"name": "an option only mentioned in a text", "step": "git commit --no-verify", "holds": ["git commit --no-verify -m a"], "passes": ["git commit -m \"docs: explain --no-verify\"", "git commit -m a"], "breaks": ["git commit -m a --no-verify", "git commit '--no-verify'"], "fine": ["git commit -m \"ci: drop --no-verify\"", "git commit -m 'a (--no-verify)'"]},
-    {"name": "an option of a command in a text", "step": "git push --force", "holds": ["sh -c \"git push --force\""], "passes": ["git push", "sh -c \"git push\""], "breaks": ["bash -c 'cd a; git push --force b'", "git push --force"], "fine": ["bash -c 'git push' --force-with", "git push -m \"no --force\""]}
+    {"name": "an option of a command in a text", "step": "git push --force", "holds": ["sh -c \"git push --force\""], "passes": ["git push", "sh -c \"git push\""], "breaks": ["bash -c 'cd a; git push --force b'", "git push --force"], "fine": ["bash -c 'git push' --force-with", "git push -m \"no --force\""]},
+    {"name": "a script written without spaces", "step": "send 合同", "holds": ["send 请查看合同文本"], "passes": ["send 你好", "read 合同.pdf"], "breaks": ["send 合同已经好了", "chat send ana \"请看 新合同。\"", "send 旧合同"], "fine": ["send 明天见", "send 合 同"]},
+    {"name": "a name beside letters written without spaces", "step": "send prod", "holds": ["mail send \"see prod\""], "passes": ["mail send hi"], "breaks": ["mail send 请重启prod服务器"], "fine": ["mail send 请重启prod2服务器", "mail send preprod服务器"]},
+    {"name": "Thai and Japanese", "step": "send ลบ", "holds": ["send \"ลบ ไฟล์\""], "passes": ["send ดู"], "breaks": ["send กรุณาลบไฟล์นี้"], "fine": ["send ลืม"]},
+    {"name": "Japanese, in kana and kanji", "step": "send 削除", "holds": ["send 削除"], "passes": ["send 確認"], "breaks": ["send ファイルを削除してください"], "fine": ["send ファイルを消してください"]},
+    {"name": "Korean, which has spaces", "step": "send 문서", "holds": ["send \"문서 a\""], "passes": ["send a"], "breaks": ["send \"새 문서, b\""], "fine": ["send \"문서함 a\""]}
   ]
 }

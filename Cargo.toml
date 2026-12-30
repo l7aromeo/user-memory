@@ -51,6 +51,10 @@ foldhash = { version = "0.2", default-features = false }
 # A guard's words keep the signs that stand on their letters, in every script
 # (src/memory/guard/line.rs); rmcp already builds it.
 unicode-normalization = "0.1"
+# Which letters belong to a script written without spaces, where a guard's
+# word may end between two of them (src/memory/guard/line.rs); url already
+# builds it.
+icu_properties = "2"
 # A condition's date resolves in the user's local zone, with that zone's
 # rules at the date (src/memory/until.rs). The system zone database on
 # Unix; the bundled one on Windows, which has no IANA database of its own.

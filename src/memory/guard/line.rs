@@ -3,6 +3,7 @@
 //! program.
 
 use super::seen::Seen;
+use icu_properties::props::{EnumeratedProperty, LineBreak};
 use std::ops::Range;
 use std::sync::OnceLock;
 use unicode_normalization::char::is_combining_mark;
@@ -150,8 +151,44 @@ pub(super) fn placeholder(text: &str) -> Option<usize> {
 /// that stands on a letter, such as a vowel's in Hindi or an accent, or a
 /// joiner between two letters.
 pub(super) fn in_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || is_joined(c)
+}
+
+/// Whether `c` belongs to the letter before it: a sign that stands on it, or
+/// a joiner.
+fn is_joined(c: char) -> bool {
     const JOINERS: [char; 2] = ['\u{200c}', '\u{200d}'];
-    c.is_alphanumeric() || c == '_' || is_combining_mark(c) || JOINERS.contains(&c)
+    is_combining_mark(c) || JOINERS.contains(&c)
+}
+
+/// Whether `c` is a letter of a script written without spaces, such as
+/// Chinese, Japanese or Thai: one where a line may break between two
+/// letters, or only a dictionary tells where.
+pub(super) fn is_unspaced(c: char) -> bool {
+    !c.is_ascii()
+        && matches!(
+            LineBreak::for_char(c),
+            LineBreak::Ideographic
+                | LineBreak::ConditionalJapaneseStarter
+                | LineBreak::ComplexContext
+        )
+        && in_word(c)
+}
+
+/// Whether a word that ends in `edge` goes on in `next`, its neighbour in
+/// the text, on either side. Where one of them is written without spaces
+/// that can't be told, and it is taken to end: an allowed example corrects
+/// what is found too widely.
+pub(super) fn goes_on(edge: Option<char>, next: Option<char>) -> bool {
+    next.is_some_and(|next| {
+        is_joined(next) || in_word(next) && !is_unspaced(next) && !edge.is_some_and(is_unspaced)
+    })
+}
+
+/// Whether `word` holds a text rather than a name: it has a space, or
+/// letters that are written without any.
+pub(super) fn is_text(word: &str) -> bool {
+    word.contains(|c: char| c.is_whitespace() || is_unspaced(c))
 }
 
 /// A word or an operator of a line.

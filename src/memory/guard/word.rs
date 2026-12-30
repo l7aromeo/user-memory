@@ -1,6 +1,6 @@
 //! One word of a guard against one word of a step.
 
-use super::line::{Role, Word, in_word, is_flag, placeholder};
+use super::line::{Role, Word, goes_on, in_word, is_flag, is_text, placeholder};
 use super::seen;
 use std::str::Chars;
 
@@ -166,7 +166,7 @@ impl Wanted {
                             .strip_prefix("--")
                             .is_some_and(|name| self.stands_in(name, text, edge)))
             || quoted
-                && (spaced || word.contains(['(', ')', '\'', '"']))
+                && (is_text(word) || word.contains(['(', ')', '\'', '"']))
                 && find_word(word, text, 0).is_some()
     }
 
@@ -274,7 +274,7 @@ impl Wanted {
 
     /// Where it ends inside a quoted text, looked for from `start`.
     pub(super) fn inside(&self, word: Word<'_>, start: usize) -> Option<usize> {
-        if !self.stands_for(word.role) || self.open() || !word.text.contains(char::is_whitespace) {
+        if !self.stands_for(word.role) || self.open() || !is_text(word.text) {
             return None;
         }
         find_word(word.text, &self.text, start).filter(|&end| end > 0)
@@ -387,13 +387,15 @@ fn may_end(word: &str, at: usize, edge: Edge) -> bool {
     })
 }
 
-/// Where `text` ends in `within`, from `start` on, where no letter or digit
-/// touches it.
+/// Where `text` ends in `within`, from `start` on, where it is no piece of a
+/// longer word.
 fn find_word(within: &str, text: &str, start: usize) -> Option<usize> {
+    let (first, last) = (text.chars().next(), text.chars().next_back());
     places(&within[start..])
         .map(|at| start + at)
-        .filter(|&at| !within[..at].ends_with(in_word))
+        .filter(|&at| !goes_on(first, within[..at].chars().next_back()))
         .find_map(|at| {
-            after(within, at, text, true).filter(|&end| !within[end..].starts_with(in_word))
+            let end = after(within, at, text, true)?;
+            (!goes_on(last, within[end..].chars().next())).then_some(end)
         })
 }
