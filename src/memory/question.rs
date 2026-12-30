@@ -753,6 +753,7 @@ mod tests {
                 json!({"applies_to":[{"command":"git commit"}]}),
                 "its targets",
             ),
+            (json!({"guard":[]}), "its guard"),
         ] {
             let mut input = json!({"memory_id":tabs,"user_confirmed":true});
             input

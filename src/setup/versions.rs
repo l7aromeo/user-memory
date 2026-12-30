@@ -181,6 +181,8 @@ pub(crate) struct OptionFloor {
     pub(crate) tool: &'static str,
     pub(crate) field: &'static str,
     pub(crate) since: Version,
+    /// Whether an empty list says something, rather than nothing given.
+    pub(crate) empty_says: bool,
     /// What a server before `since` lacks, as the refusal says it after
     /// "which".
     pub(crate) lacks: &'static str,
@@ -203,6 +205,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 0,
         },
+        empty_says: false,
         lacks: "keeps no history",
         for_agent: "Nothing was read. Tell the user this memory server is too old to show history. A read without history still returns the memory, but says nothing about whether it changed.",
     },
@@ -214,6 +217,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 0,
         },
+        empty_says: false,
         lacks: "cannot undo an import",
         for_agent: "Nothing was forgotten. Tell the user this memory server is too old to undo an import; until it is upgraded, what the import added can only be forgotten one memory at a time.",
     },
@@ -225,6 +229,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 0,
         },
+        empty_says: false,
         lacks: "cannot end a memory on a date, tag or event",
         for_agent: "Nothing was stored. Tell the user this memory server is too old to end a memory on a date, tag or event; recorded without its condition, the memory would stay in force until someone forgets it.",
     },
@@ -236,6 +241,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 0,
         },
+        empty_says: false,
         lacks: "cannot end a memory on a date, tag or event",
         for_agent: "Nothing was changed. Tell the user this memory server is too old to end a memory on a date, tag or event.",
     },
@@ -247,6 +253,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 0,
         },
+        empty_says: false,
         lacks: "cannot end a memory on a date, tag or event",
         for_agent: "Nothing was changed. Tell the user this memory server is too old to end a memory's condition.",
     },
@@ -258,6 +265,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 2,
         },
+        empty_says: false,
         lacks: "keeps no targets",
         for_agent: "Nothing was stored. Tell the user this memory server is too old to keep the steps a memory is needed at; recorded without them, the memory would reach agents only through its text.",
     },
@@ -269,6 +277,7 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 2,
         },
+        empty_says: false,
         lacks: "keeps no targets",
         for_agent: "Nothing was changed. Tell the user this memory server is too old to keep the steps a memory is needed at.",
     },
@@ -280,8 +289,33 @@ pub(crate) const OPTION_FLOORS: &[OptionFloor] = &[
             minor: 10,
             patch: 2,
         },
+        empty_says: false,
         lacks: "cannot keep that a memory needs no targets",
         for_agent: "Nothing was recorded. Tell the user this memory server is too old to keep that a memory needs no targets; review there proposes none.",
+    },
+    OptionFloor {
+        tool: "record",
+        field: "guard",
+        since: Version {
+            major: 0,
+            minor: 11,
+            patch: 0,
+        },
+        empty_says: true,
+        lacks: "keeps no guards",
+        for_agent: "Nothing was stored. Record it again without guard, so that the rule is kept, and tell the user this memory server is too old to stop a step that breaks it.",
+    },
+    OptionFloor {
+        tool: "update",
+        field: "guard",
+        since: Version {
+            major: 0,
+            minor: 11,
+            patch: 0,
+        },
+        empty_says: true,
+        lacks: "keeps no guards",
+        for_agent: "Nothing was changed. Tell the user this memory server is too old to keep what a step that breaks a rule looks like.",
     },
 ];
 
@@ -294,9 +328,19 @@ fn applied_floor(since: Version) -> Version {
     Version::parse(running()).map_or(since, |own| since.min(own))
 }
 
+/// Whether `arguments` give the input of `floor`'s row.
+fn given(floor: &OptionFloor, arguments: &serde_json::Value) -> bool {
+    let value = arguments.get(floor.field);
+    let empty = || {
+        value
+            .and_then(|value| value.as_array())
+            .is_some_and(Vec::is_empty)
+    };
+    sets(value) || floor.empty_says && empty()
+}
+
 /// Whether a request sets an input: present and not null, false, "" or [].
-/// This is the rule for today's row (`history: true`); a future input
-/// whose meaningful value is false or empty needs its own test in its row.
+/// An input whose empty list says something has `empty_says` in its row.
 pub(crate) fn sets(value: Option<&serde_json::Value>) -> bool {
     match value {
         None | Some(serde_json::Value::Null | serde_json::Value::Bool(false)) => false,
@@ -318,9 +362,7 @@ pub(crate) fn refused_option(
 ) -> Option<(String, &'static OptionFloor)> {
     let version = Version::parse(server)?;
     let floor = OPTION_FLOORS.iter().find(|floor| {
-        floor.tool == tool
-            && sets(arguments.get(floor.field))
-            && version < applied_floor(floor.since)
+        floor.tool == tool && given(floor, arguments) && version < applied_floor(floor.since)
     })?;
     Some((
         format!(
@@ -744,6 +786,24 @@ mod tests {
             assert!(!sets(Some(&cleared)), "{cleared}");
         }
         assert!(!sets(None));
+    }
+
+    /// An empty guard says that no step can show the rule broken, so a
+    /// server that would drop it is not sent one: with user_confirmed it
+    /// would take the update for the user confirming the memory.
+    #[test]
+    fn an_empty_guard_counts_as_set() {
+        for tool in ["record", "update"] {
+            let floor = OPTION_FLOORS
+                .iter()
+                .find(|floor| floor.tool == tool && floor.field == "guard")
+                .unwrap_or_else(|| panic!("{tool} has a guard floor"));
+            assert_eq!(floor.since, version("0.11.0"));
+            let counts = |guard| given(floor, &serde_json::json!({ "guard": guard }));
+            assert!(counts(serde_json::json!([])), "{tool}");
+            assert!(counts(serde_json::json!([{"step": "git push"}])), "{tool}");
+            assert!(!counts(serde_json::Value::Null), "{tool}");
+        }
     }
 
     /// The floor applied is the input's release, or this build's own version

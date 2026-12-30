@@ -28,7 +28,7 @@ plain words, see [how it works](how-it-works.md).
 | `superseded_by` | ID of the replacing memory when superseded, otherwise null |
 | `until`, `ended` | The [condition](#conditions) it holds until, if any: a `date`, a `tag` with its `project`, or a `text`; and, once that has ended, when, how and on what evidence |
 | `applies_to` | The [targets](#targets): the commands and paths it is needed at, if any |
-| `guard` | The words that show a step breaks the rule, with example steps; an empty list when no step can show it, and absent while nobody has said. `read` and an export give it, `search` leaves it out |
+| `guard` | The [guard](#guards): the words that show a step breaks the rule, with example steps; an empty list when no step can show it, and absent while nobody has said. `read` and an export give it, `search` leaves it out |
 | `id`, timestamps | Stable UUID v4 identity and creation/update time |
 
 `content` holds at most 4,000 characters and `context`, `reason` and
@@ -325,6 +325,49 @@ target is dropped silently:
 - A merge takes the given targets and every merged memory's, at most 8 in
   all, and is refused past that.
 - `supersedes` alone takes only the targets given with it.
+
+## Guards
+
+A memory's `guard` says what a step looks like when it breaks the rule.
+The agent that hears the rule writes it, from what the rule means, and the
+user is never asked about it. It is a list of at most 8 entries (CLI
+`--guard`, the same JSON):
+
+```json
+[{"step": "crm delete", "unless": ["--dry-run"],
+  "holds": ["crm delete 41"],
+  "passes": ["crm delete 41 --dry-run", "crm get 41", "mail delete 7"]}]
+```
+
+- `step` is the words that break the rule, in order.
+- `unless` lists words that make such a step fine, and `after` steps that
+  make it fine once taken earlier. Any one of them does.
+- `holds` lists real steps to stop, and `passes` at least three different
+  ones to let through.
+
+A step is one line of words: a shell command as typed, or a tool's name
+with its values. `<name>` stands for any text. `[]` says that no step can
+show the rule broken.
+
+Every entry is tried on its own examples, and one that gets them wrong is
+not kept: the reply says which word failed and what to write instead. In
+`record` that costs only the guard, and the memory is stored; `update`
+then takes the corrected one. A guard holds at most 8,000 characters.
+
+An `update` that gives only a guard needs no `user_confirmed`: the memory
+keeps its text, conversations, status and source. The other writes each
+have a rule, so no known break is let through silently:
+
+- A step in the `holds` of the user's rule stays stopped by every later
+  guard. One the new guard stops without listing is added to it
+  (`also_holds` in the reply), and a guard that lets one through is
+  refused. Only a change of what the rule says, in its `content` or
+  `context`, or `drop_history` starts afresh. A guard on an agent's own
+  note may change freely.
+- `confirms` takes none or the confirmed memory's own.
+- A merge keeps every entry of the merged memories, or takes the guard
+  given with it, which must stop what theirs stop.
+- `supersedes` alone takes only the guard given with it.
 
 ## History
 

@@ -714,6 +714,42 @@
             }
           },
           "additionalProperties": false
+        },
+        "Entry": {
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string"
+            },
+            "unless": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "after": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "holds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "passes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step"
+          ]
         }
       },
       "type": "object",
@@ -808,6 +844,15 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/AppliesTo"
+          }
+        },
+        "guard": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Entry"
           }
         },
         "user_confirmed": {
@@ -1075,6 +1120,42 @@
             }
           },
           "additionalProperties": false
+        },
+        "Entry": {
+          "type": "object",
+          "properties": {
+            "step": {
+              "type": "string"
+            },
+            "unless": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "after": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "holds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "passes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "step"
+          ]
         }
       },
       "type": "object",
@@ -1190,6 +1271,15 @@
           ],
           "items": {
             "$ref": "#/$defs/AppliesTo"
+          }
+        },
+        "guard": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/Entry"
           }
         },
         "ended": {

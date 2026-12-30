@@ -25,6 +25,7 @@ pub(crate) use word::{Edge, Given};
 
 use find::{Look, Texts};
 use line::{Part, Role};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use word::Wanted;
 
@@ -37,24 +38,26 @@ pub(crate) const MAX_ENTRIES: usize = 8;
 /// which stopped the television too.
 pub(crate) const MIN_PASSES: usize = 3;
 
-/// One entry of a guard, as the agent writes it.
+/// One entry of a guard.
+// Its docs reach every session in the tools' schema, so they are short; how
+// to write one comes with the reply that asks for it.
 // An unknown field is refused, never dropped: a misspelled `unless` would
 // make a guard that stops what its writer allowed.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
-    /// The words that break the rule, in their order.
+    /// Words that break the rule, in order.
     pub step: String,
-    /// Words that make such a step fine; any one of them does.
+    /// Words that make the step fine; any one does.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unless: Vec<String>,
-    /// Steps that make it fine once taken earlier.
+    /// Earlier steps that make it fine.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
     /// Real steps to stop.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub holds: Vec<String>,
-    /// Real steps to let through.
+    /// Real steps to let through, at least three.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub passes: Vec<String>,
 }

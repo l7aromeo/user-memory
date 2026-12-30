@@ -24,11 +24,11 @@ pub use changes::position as store_position;
 pub use changes::{marked, reconcile};
 pub(crate) use delivery::{format as delivery_format, stems as delivery_stems};
 pub mod embedding;
-// Nothing in the program calls it yet; the tests reach all of it, so what
-// they don't use still fails the lint there.
+// The hooks don't call it yet; the tests reach all of it, so what they
+// don't use still fails the lint there.
 #[cfg_attr(
     not(test),
-    expect(dead_code, unused_imports, reason = "record and the hooks come next")
+    expect(dead_code, unused_imports, reason = "the hooks come next")
 )]
 mod guard;
 mod history;
