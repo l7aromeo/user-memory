@@ -6,7 +6,8 @@
 //! `serve` must not ask again. The hook leaves a note under the call's id,
 //! which both see, and `serve` takes it: a note counts once, and only for
 //! the arguments it was written for. After a no there is no call, and the
-//! note is swept later.
+//! note is swept later. Where nobody may be there to answer that prompt,
+//! the hook skips it, and its note says that the form must ask.
 //!
 //! For a memory server the bridge takes the note and sends it along in the
 //! call's `_meta`, from which it removes anything the app put there.
@@ -39,6 +40,9 @@ pub enum Ahead {
     Agreed(String),
     /// The app shows its user no question and answers for them.
     ShowsNone,
+    /// The hook let the call past the app's permission prompt, for the form
+    /// to be the one question: nothing but a yes there stores anything.
+    FormDecides,
 }
 
 #[derive(Deserialize, Serialize)]
