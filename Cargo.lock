@@ -2064,6 +2064,7 @@ dependencies = [
  "foldhash",
  "futures-core",
  "http-body",
+ "icu_properties",
  "jiff",
  "proc-macro2",
  "rand",
