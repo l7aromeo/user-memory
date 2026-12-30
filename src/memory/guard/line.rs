@@ -2,6 +2,9 @@
 //! the tool, and only the shell's own grammar is known here, never a
 //! program.
 
+use super::seen::Seen;
+use std::sync::OnceLock;
+
 /// The characters that end a word outside quotes and stand for an operator:
 /// a chain, a pipe, a subshell or a redirection.
 const OPERATORS: &str = "();<>|&\n";
@@ -40,6 +43,8 @@ pub(super) fn is_flag(text: &str) -> bool {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Part {
     words: Vec<(String, bool)>,
+    /// What a guard's words are looked up in first, made when one is.
+    seen: OnceLock<Seen>,
     /// Whether a pipe feeds it.
     pub(crate) piped: bool,
 }
@@ -49,6 +54,14 @@ impl Part {
         self.words
             .iter()
             .map(|(text, file)| Word { text, file: *file })
+    }
+
+    /// Whether it may have a word with all of `runs` ([`Seen`]).
+    pub(super) fn may_have(&self, runs: &[usize]) -> bool {
+        runs.is_empty() || {
+            let seen = self.seen.get_or_init(|| Seen::of(self.words()));
+            seen.may_have(runs)
+        }
     }
 }
 
@@ -234,7 +247,7 @@ fn finish(part: &mut Part, files: &mut Vec<(&str, String)>, changes: bool, parts
         if changes && !path.starts_with("/dev/") {
             parts.push(Part {
                 words: vec![(kind.to_owned(), false), (path, false)],
-                piped: false,
+                ..Part::default()
             });
         }
     }
