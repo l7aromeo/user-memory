@@ -1216,10 +1216,6 @@ fn source_named(name: &str) -> Source {
     }
 }
 
-/// Records that the user means the memory differently from each of
-/// `distinct_from`. Only the pairs are written: no memory changes source,
-/// status, origins or timestamps, so nothing becomes stale. Superseded and
-/// stale memories may be named; a pair outlives neither memory.
 /// Why an `ended` comes with other changes: an end reports what happened
 /// and is checked on its own, so no change to the memory rides on it.
 const ENDED_ALONE: &str =
@@ -1243,9 +1239,6 @@ const ENDED_NOT_LIVE: &str = "That memory is not in force, so its condition can'
 /// agent may do, which a planted file must never achieve.
 const RULE_ENDS_WITH_YES: &str = "A rule's condition ends only with the user's yes: ask the user once whether it is met, then pass user_confirmed";
 
-/// Ends a memory's text condition on the agent's evidence (`update`'s
-/// `ended`): a non-rule needs no yes, a rule needs the user's. The end
-/// record is final; the triggers write the `ended` event, move the change
 /// A condition's echo with what a checkout here said of it, in brackets.
 fn with_here(echo: String, here: Option<&str>) -> String {
     match here {
@@ -1254,6 +1247,9 @@ fn with_here(echo: String, here: Option<&str>) -> String {
     }
 }
 
+/// Ends a memory's text condition on the agent's evidence (`update`'s
+/// `ended`): a non-rule needs no yes, a rule needs the user's. The end
+/// record is final; the triggers write the `ended` event, move the change
 /// marker and stale the inferences that cite the memory.
 fn end_condition(db: &Path, input: Update, zone: Zone, consent: Consent<'_>) -> Result<Outcome> {
     let refused = unchanged::<Outcome>;
@@ -1334,6 +1330,10 @@ fn end_condition(db: &Path, input: Update, zone: Zone, consent: Consent<'_>) -> 
     Ok(json!({"updated":true,"id":memory_id,"ended":true}).into())
 }
 
+/// Records that the user means the memory differently from each of
+/// `distinct_from`. Only the pairs are written: no memory changes source,
+/// status, origins or timestamps, so nothing becomes stale. Superseded and
+/// stale memories may be named; a pair outlives neither memory.
 fn mark_distinct(db: &Path, mut input: Update) -> Result<Value> {
     let refused = |reason: &str| Ok(json!({"updated":false,"reason":reason}));
     let changes = input.memory_type.is_some()
