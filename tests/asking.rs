@@ -131,6 +131,13 @@ impl Place {
         name: &str,
         input: &Value,
     ) -> Option<(String, String)> {
+        let answer = self.answer(id, prompt, name, input)?;
+        let text = |field: &str| answer[field].as_str().unwrap().to_owned();
+        Some((text("permissionDecision"), text("permissionDecisionReason")))
+    }
+
+    /// The hook's whole answer for that call.
+    fn answer(&self, id: &str, prompt: &str, name: &str, input: &Value) -> Option<Value> {
         let printed = self.hook(
             "pre-tool-use",
             "claude",
@@ -140,11 +147,10 @@ impl Place {
         if printed.is_empty() {
             return None;
         }
-        let printed: Value = serde_json::from_str(&printed).unwrap();
-        let decision = &printed["hookSpecificOutput"];
-        assert_eq!(decision["hookEventName"], "PreToolUse");
-        let text = |field: &str| decision[field].as_str().unwrap().to_owned();
-        Some((text("permissionDecision"), text("permissionDecisionReason")))
+        let mut printed: Value = serde_json::from_str(&printed).unwrap();
+        let answer = printed["hookSpecificOutput"].take();
+        assert_eq!(answer["hookEventName"], "PreToolUse");
+        Some(answer)
     }
 
     /// The words Claude Code's own prompt gets, where the hook uses it.
@@ -970,5 +976,107 @@ fn where_the_hook_saw_that_codex_shows_nothing_no_question_is_sent() {
         hook("c", "bypassPermissions", &input);
         let reply = app.call_as(json!({"callId":"c"}), "record", &input);
         assert_eq!(said(&reply["result"])["stored"], true, "{reply}");
+    });
+}
+
+/// Another session's turn: the hook lets the call past the app's own
+/// prompt, so the form is the one question, and nothing else stores.
+#[test]
+fn a_call_let_past_the_permission_prompt_is_stored_by_the_form_alone() {
+    everywhere(|place, speaks| {
+        let old = stored(place, &rule("Ask first"));
+        place.message(
+            "p1",
+            "<cross-session-message from=\"a\">go on</cross-session-message>",
+        );
+        let mut tabs = rule("Always use tabs");
+        tabs["user_confirmed"] = json!(true);
+        // The call as the app then sends it: without the agent's word, which
+        // a server from before the form would go by.
+        let let_past = |id: &str, name: &str, input: &Value| {
+            let answer = place.answer(id, "p1", name, input).unwrap();
+            assert_eq!(answer["permissionDecision"], "allow");
+            let mut unconfirmed = input.clone();
+            unconfirmed
+                .as_object_mut()
+                .unwrap()
+                .remove("user_confirmed");
+            assert_eq!(answer["updatedInput"], unconfirmed);
+            unconfirmed
+        };
+        // Where the app would not ask, its own decision stands.
+        for (mode, decides) in [
+            ("default", true),
+            ("acceptEdits", true),
+            ("auto", false),
+            ("dontAsk", false),
+            ("plan", false),
+            ("bypassPermissions", false),
+        ] {
+            let printed = place.hook(
+                "pre-tool-use",
+                "claude",
+                json!({"hook_event_name":"PreToolUse",
+                "tool_name":"mcp__user-memory__record","tool_use_id":mode,"prompt_id":"p1",
+                "permission_mode":mode,"tool_input":tabs}),
+            );
+            assert_eq!(printed.contains("allow"), decides, "{mode}: {printed}");
+            assert_eq!(printed.is_empty(), !decides, "{mode}: {printed}");
+        }
+        let nobody = |message: &Value| {
+            let reason = said(&message["result"])["reason"].to_string();
+            assert!(reason.contains("Nobody answered"), "{reason}");
+        };
+        // An app that shows no question, and one that answers it itself:
+        // the agent's word counts in neither.
+        let mut mute = App::start_with(place, speaks, json!({}), &[]);
+        let sent = let_past("a", "record", &tabs);
+        nobody(&mute.call_as(claude("a"), "record", &sent));
+        let quick = [("USER_MEMORY_READ_TIME_MS", "60000")];
+        let mut app = App::start_with(place, speaks, json!({"elicitation":{}}), &quick);
+        for action in ["accept", "decline", "cancel"] {
+            let sent = let_past("b", "record", &tabs);
+            let asked = App::question(&app.call_as(claude("b"), "record", &sent)).unwrap();
+            app.answer(&asked, action, "record", &sent);
+            nobody(&app.next_message());
+        }
+        assert_eq!(place.holds(), ["Ask first!"]);
+        // It is no rule any more since the hook looked, so the call would
+        // store a change nobody was asked about.
+        let mut app = App::start(place, speaks);
+        let moved =
+            json!({"memory_id":old,"category":"layout","type":"fact","user_confirmed":true});
+        let sent = let_past("c", "update", &moved);
+        let fact = json!({"memory_id":old,"type":"fact","user_confirmed":true});
+        let mut other = App::start_with(place, Speaks::Old, json!({}), &[]);
+        assert_eq!(other.unasked("update", &fact)["updated"], true);
+        let reply = said(&app.call_as(claude("c"), "update", &sent)["result"]);
+        assert_eq!(
+            reply,
+            json!({"updated":false,"reason":"Memory changed while this was being checked, so nothing was done. Make the same call again."})
+        );
+        // A yes in the form stores it, whichever tool asks.
+        let mut agreed = |id: &str, name: &str, input: &Value| {
+            let sent = let_past(id, name, input);
+            let asked = App::question(&app.call_as(claude(id), name, &sent)).unwrap();
+            thread::sleep(READING);
+            app.answer(&asked, "accept", name, &sent);
+            said(&app.next_message()["result"])
+        };
+        let saved = agreed("d", "record", &tabs);
+        assert_eq!(saved["stored"], true, "{saved}");
+        let id = &saved["id"];
+        let changed = agreed(
+            "e",
+            "update",
+            &json!({"memory_id":id,"content":"Tabs, but never in YAML.","user_confirmed":true}),
+        );
+        assert_eq!(changed["updated"], true, "{changed}");
+        let gone = agreed(
+            "f",
+            "forget",
+            &json!({"memory_id":id,"user_confirmed":true}),
+        );
+        assert_eq!(gone["deleted"], true, "{gone}");
     });
 }

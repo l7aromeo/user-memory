@@ -139,21 +139,27 @@ impl Passed {
     }
 }
 
+/// What a state says when only a yes to the question may store anything
+/// ([`Ahead::FormDecides`]): the hook's note went with the first call.
+const FORM_DECIDES: &str = "form";
+
 /// The state that goes to the app with the question of `digest`: the
-/// digest, and when it was asked, in Unix milliseconds. It comes back
-/// unchanged, so the server that gets the answer, which may be a newer one
-/// by then, knows both.
-fn state(digest: &str) -> String {
-    format!("{digest}.{}", now_ms())
+/// digest, when it was asked, in Unix milliseconds, and whether the form
+/// alone decides. It comes back unchanged, so the server that gets the
+/// answer, which may be a newer one by then, knows all three.
+fn state(digest: &str, form_decides: bool) -> String {
+    let last = if form_decides { FORM_DECIDES } else { "" };
+    format!("{digest}.{}.{last}", now_ms())
 }
 
-/// What [`state`] put together: the digest, and how long ago. A clock set
+/// What [`state`] put together, with how long ago it was. A clock set
 /// back since leaves the distance between the two, so neither a small step
 /// nor a large one makes an answer look like what it is not.
-fn opened(state: &str) -> Option<(&str, Duration)> {
-    let (digest, asked) = state.split_once('.')?;
+fn opened(state: &str) -> Option<(&str, Duration, bool)> {
+    let mut parts = state.splitn(3, '.');
+    let (digest, asked, last) = (parts.next()?, parts.next()?, parts.next()?);
     let ago = now_ms().abs_diff(asked.parse().ok()?);
-    Some((digest, Duration::from_millis(ago)))
+    Some((digest, Duration::from_millis(ago), last == FORM_DECIDES))
 }
 
 fn now_ms() -> u64 {
@@ -278,6 +284,11 @@ impl Call {
     }
 }
 
+/// What the agent reads when memory changed between the hook's check and
+/// the call, so that it would store something nobody was asked about.
+const CHANGED_MEANWHILE: &str =
+    "Memory changed while this was being checked, so nothing was done. Make the same call again.";
+
 /// A tool's reply as the call's result.
 fn reply(reply: Reply) -> CallToolResponse {
     match reply {
@@ -350,18 +361,20 @@ impl App {
     }
 
     /// The answer the app brought with this call, when it is a question's
-    /// second round. Whoever could forge the digest beside it could forge
-    /// the yes as well, so it carries no signature.
-    fn brought(&mut self) -> Option<Answer> {
+    /// second round, and whether the form alone decides. Whoever could
+    /// forge the digest beside it could forge the yes as well, so it
+    /// carries no signature.
+    fn brought(&mut self) -> Option<(Answer, bool)> {
         let answer = self.responses.take()?.remove(QUESTION)?;
         let state = self.state.take().unwrap_or_default();
         let Ok(answer) = serde_json::from_value::<ElicitResult>(answer) else {
-            return Some(Answer::Nobody);
+            return Some((Answer::Nobody, true));
         };
         // A state that is not this server's is a yes to nothing: it asks.
-        let (digest, ago) = opened(&state).unwrap_or(("", Duration::MAX));
+        let (digest, ago, form_decides) = opened(&state).unwrap_or(("", Duration::MAX, true));
         let unread = ago < read_time() || self.context.meta.contains_key(UNREAD);
-        Some(Answer::of(&answer.action, digest.to_owned(), unread))
+        let answer = Answer::of(&answer.action, digest.to_owned(), unread);
+        Some((answer, form_decides))
     }
 
     /// Runs `work`, a call that may touch a rule, and asks the user when it
@@ -376,16 +389,29 @@ impl App {
     ) -> CallToolResponse {
         let work = Arc::new(work);
         let ahead = self.ahead.take();
-        let mut asks = self.asks() && ahead != Some(Ahead::ShowsNone);
-        let mut answer = asks.then(|| self.brought()).flatten();
-        if let (None, Some(Ahead::Agreed(digest))) = (&answer, ahead) {
-            answer = Some(Answer::Yes(digest));
-        }
+        let can_ask = self.asks() && ahead != Some(Ahead::ShowsNone);
+        let brought = can_ask.then(|| self.brought()).flatten();
+        let form_decides = match &brought {
+            Some((_, form_decides)) => *form_decides,
+            None => ahead == Some(Ahead::FormDecides),
+        };
+        let mut asks = can_ask || form_decides;
+        // The app asked nobody about this call, so before the form does it
+        // may not even store a note.
+        let mut rehearse = form_decides && brought.is_none();
+        let mut answer = match (brought, ahead) {
+            (Some((answer, _)), _) => Some(answer),
+            (None, Some(Ahead::Agreed(digest))) => Some(Answer::Yes(digest)),
+            _ => None,
+        };
         loop {
             let yes = match answer {
                 None => None,
                 Some(Answer::Yes(digest)) => Some(digest),
                 Some(Answer::No) => return call.not_done(call.declined()),
+                Some(Answer::Unread) if form_decides => {
+                    return call.not_done(call.unanswered());
+                }
                 // Neither its yes nor its no is the user's.
                 Some(Answer::Unread) if vouched => {
                     asks = false;
@@ -395,8 +421,11 @@ impl App {
                 Some(Answer::Nobody) => return call.not_done(call.unanswered()),
             };
             let work = Arc::clone(&work);
+            let rehearsal = std::mem::take(&mut rehearse);
             let outcome = blocking(Some(call.flag()), move || {
-                work(if asks {
+                work(if rehearsal {
+                    Consent::Rehearsal
+                } else if asks {
                     Consent::App(yes.as_deref())
                 } else {
                     Consent::Flag
@@ -404,15 +433,22 @@ impl App {
             })
             .await;
             let question = match outcome {
+                // The store changed since the hook found a question.
+                Ok(Outcome::Reply(_)) if rehearsal => {
+                    return call.not_done(CHANGED_MEANWHILE);
+                }
                 Ok(Outcome::Reply(done)) => return reply(synced(Ok(done.to_string())).await),
                 Err(failed) => return reply(synced(Err(failed)).await),
                 Ok(Outcome::Ask(question)) => question,
             };
+            if !can_ask {
+                return call.not_done(call.unanswered());
+            }
             if self.asks_by_reply() {
                 let ask = InputRequest::Elicitation(form(&question));
                 return InputRequiredResult::new(
                     Some(InputRequests::from([(QUESTION.to_owned(), ask)])),
-                    Some(state(&question.digest)),
+                    Some(state(&question.digest, form_decides)),
                 )
                 .into();
             }

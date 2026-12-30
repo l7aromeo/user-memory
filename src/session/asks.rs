@@ -3,10 +3,15 @@
 //! with it, so the user is asked once, where they answer everything else.
 //!
 //! A permission prompt waits until someone answers, so the hook asks only in
-//! a turn a person wrote in. In any other the call goes on and the server
-//! shows its form, which the app closes at once when nobody is there. So
-//! does every failure here: without a word from this hook, the call asks
-//! for itself.
+//! a turn a person wrote in. In any other the server's form asks, which the
+//! app closes at once when nobody is there. The hook then lets the call past
+//! the app's own prompt, which would be a second question, and its note
+//! binds the server to the form ([`Ahead::FormDecides`]). The call goes on
+//! without `user_confirmed`, so a server that has no form refuses it. The
+//! user's deny and ask rules still hold.
+//!
+//! On any failure, and where the call asks nothing, the hook says nothing:
+//! the app does what it does for every tool, and the call asks for itself.
 
 use super::{
     HookClient, hook_time,
@@ -75,6 +80,16 @@ fn person_there(client: HookClient, bytes: &[u8], payload: &Value, deadline: Ins
     known().unwrap_or(true)
 }
 
+/// The permission modes in which the hook may let a call past Claude Code's
+/// own prompt. The user chose the others for what they do with a call:
+/// `plan` asks before each one, `dontAsk` refuses what they have not
+/// allowed, `auto` checks it and `bypassPermissions` runs it (seen with
+/// 2.1.358). None of that is this hook's to skip.
+const PROMPTING_MODES: [&str; 2] = ["default", "acceptEdits"];
+
+/// Why the hook lets a call past the app's prompt.
+const FORM_ASKS: &str = "user-memory asks the user itself before it stores this";
+
 /// The line below the question. The user reads it in the prompt, and with
 /// nobody there to see one (`claude -p`) the agent gets it as the reason
 /// its call did not run.
@@ -109,20 +124,30 @@ pub(super) async fn ask(client: HookClient, tool: &str, bytes: &[u8]) -> Option<
         }
         return None;
     }
-    if !person_there(client, bytes, &payload, deadline) {
-        return None;
-    }
     let question = tokio::time::timeout_at(deadline.into(), find(tool, arguments, write, deadline))
         .await
         .ok()??;
-    ahead::note(id, arguments, Ahead::Agreed(question.digest)).ok()?;
-    let words = format!("{}\n{}", question.brief, without_a_yes(tool));
     let event = payload["hook_event_name"].as_str().unwrap_or("PreToolUse");
-    Some(
-        json!({"hookSpecificOutput": {"hookEventName": event, "permissionDecision": "ask",
-                                      "permissionDecisionReason": words}})
-        .to_string(),
-    )
+    let mut output = json!({"hookEventName": event});
+    if person_there(client, bytes, &payload, deadline) {
+        ahead::note(id, arguments, Ahead::Agreed(question.digest)).ok()?;
+        output["permissionDecision"] = "ask".into();
+        output["permissionDecisionReason"] =
+            format!("{}\n{}", question.brief, without_a_yes(tool)).into();
+    } else if PROMPTING_MODES.contains(&payload["permission_mode"].as_str()?) {
+        // The server may be older than this hook: a second installation, or
+        // a session that has not moved to the new version. It knows neither
+        // the note nor the form, only the flag.
+        let mut unconfirmed = arguments.clone();
+        unconfirmed.as_object_mut()?.shift_remove("user_confirmed");
+        ahead::note(id, &unconfirmed, Ahead::FormDecides).ok()?;
+        output["permissionDecision"] = "allow".into();
+        output["permissionDecisionReason"] = FORM_ASKS.into();
+        output["updatedInput"] = unconfirmed;
+    } else {
+        return None;
+    }
+    Some(json!({"hookSpecificOutput": output}).to_string())
 }
 
 /// The question `write`, the call of `tool` with `arguments`, would ask on
