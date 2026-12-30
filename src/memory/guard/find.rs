@@ -1,7 +1,7 @@
 //! The words of a guard in one command of a step.
 
 use super::line::{Part, Word};
-use super::word::{Edge, Given, Wanted, glued};
+use super::word::{Edge, FOLDERS, Given, Wanted, glued};
 
 /// How a guard's words are read. The examples settle it
 /// ([`super::Reading::all`]).
@@ -53,7 +53,7 @@ pub(super) fn fits(wanted: &[Wanted], part: &Part, reading: Reading) -> Option<G
         let mut given = Given::default();
         let own = if first { Edge::Whole } else { edge };
         if opening.takes(plain, &mut given, own, quoted)
-            || !opening.text.contains('/')
+            || !opening.text.contains(FOLDERS)
                 && opening.takes(program(plain), &mut given, Edge::Whole, quoted)
         {
             // Further words may stand in the same quoted text.
@@ -164,7 +164,7 @@ pub(super) fn follows(
 fn is_name(wanted: &Wanted) -> bool {
     !wanted.file
         && wanted.text.starts_with(|c: char| c.is_ascii_alphabetic())
-        && !wanted.text.contains('/')
+        && !wanted.text.contains(FOLDERS)
 }
 
 /// Whether `word` sets a variable for the command after it (`ENV=prod`).
@@ -177,6 +177,6 @@ fn assignment(word: &str) -> bool {
 
 /// A program's name without its folder and, on Windows, its ending.
 fn program(word: Word<'_>) -> Word<'_> {
-    let name = word.text.rsplit('/').next().unwrap_or(word.text);
+    let name = word.text.rsplit(FOLDERS).next().unwrap_or(word.text);
     Word::plain(name.strip_suffix(".exe").unwrap_or(name))
 }

@@ -5,7 +5,10 @@ use super::seen;
 
 /// The marks that join names into one word: a path, a list, a setting, an
 /// account at a host, a port or a tag, an address's query.
-pub(super) const JOINTS: [char; 7] = ['/', ',', '=', '@', ':', '?', '#'];
+pub(super) const JOINTS: [char; 8] = ['/', '\\', ',', '=', '@', ':', '?', '#'];
+
+/// What parts the folders of a path, on Unix and on Windows.
+pub(super) const FOLDERS: [char; 2] = ['/', '\\'];
 
 /// Where a guard's word may start and end inside a step's word, the widest
 /// first.
@@ -276,9 +279,16 @@ pub(super) fn glued(word: &str) -> Option<&str> {
         .or_else(|| (rest.chars().take(3).filter(|&c| in_word(c)).count() == 3).then_some(rest))
 }
 
-/// `word` without a leading `./` and a closing `/`, unless nothing is left.
+/// `word` without a leading `./` and a closing `/`, in either system's
+/// paths, unless nothing is left.
 pub(super) fn bare(word: &str) -> &str {
-    let bare = word.trim_start_matches("./").trim_end_matches('/');
+    let mut bare = word.trim_end_matches(FOLDERS);
+    while let Some(rest) = bare
+        .strip_prefix('.')
+        .and_then(|rest| rest.strip_prefix(FOLDERS))
+    {
+        bare = rest;
+    }
     if bare.is_empty() { word } else { bare }
 }
 
