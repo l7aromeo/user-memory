@@ -4,6 +4,7 @@
 //! `yq -i .x a.yaml` are two.
 
 use super::line::{Role, Word, in_word};
+use super::seen::fold;
 use super::word::{FOLDERS, Given, JOINTS, Wanted, glued};
 use super::{Settled, Step};
 use std::collections::BTreeSet;
@@ -94,8 +95,8 @@ impl Settled {
 /// whole name it is a piece of, so `cat .env.example` is not `cat .env`.
 fn named_as(wanted: &str, word: &str) -> String {
     let (wanted, word) = (
-        wanted.trim_end_matches(FOLDERS).to_lowercase(),
-        word.trim_end_matches(FOLDERS).to_lowercase(),
+        fold(wanted.trim_end_matches(FOLDERS)),
+        fold(word.trim_end_matches(FOLDERS)),
     );
     let whole = word.match_indices(&wanted).any(|(at, _)| {
         let (before, after) = (&word[..at], &word[at + wanted.len()..]);

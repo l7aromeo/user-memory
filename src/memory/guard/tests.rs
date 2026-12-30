@@ -283,6 +283,10 @@ fn always_fine_covers_the_kind_of_a_step_and_never_a_known_break() {
         assert_eq!(settled.is_fine(&step(line), &fine), covered, "{line}");
     }
     assert_eq!(settled.always_fine(&step("rm migrations/2.sql")), None);
+    // Nor for one written with the other system's separator.
+    let folder = entry("db/new", &["cat"], &["rm db/new/1"], &["cat db/new/1"]);
+    let folder = Settled::settle(&folder).unwrap();
+    assert_eq!(folder.always_fine(&step("rm db\\new\\2")), None);
     // One script says nothing about another.
     let script = |body: &str| step(&format!("run migrations <<E\n{body}\nE"));
     assert_eq!(settled.always_fine(&script("ls")), None);

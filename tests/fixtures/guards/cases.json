@@ -62,6 +62,9 @@
     {"name": "Korean, which has spaces", "step": "send 문서", "holds": ["send \"문서 a\""], "passes": ["send a"], "breaks": ["send \"새 문서, b\""], "fine": ["send \"문서함 a\""]},
     {"name": "an accent written as a sign of its own", "step": "edit résumé.md", "holds": ["edit résumé.md"], "passes": ["edit cv.md", "edit resume.md"], "breaks": ["edit résumé.md", "edit \"a/résumé.md\""], "fine": ["edit résume.md"]},
     {"name": "an accent in the guard written as a sign of its own", "step": "send résumé", "holds": ["send \"my résumé\""], "passes": ["send hi"], "breaks": ["send \"the résumé\"", "send <<E\nrésumé\nE"], "fine": ["send \"a resume\""]},
-    {"name": "an accent in what makes a step fine", "step": "send mail", "unless": ["café"], "holds": ["send mail b"], "passes": ["send mail a café"], "breaks": ["send mail cafe"], "fine": ["send mail café"]}
+    {"name": "an accent in what makes a step fine", "step": "send mail", "unless": ["café"], "holds": ["send mail b"], "passes": ["send mail a café"], "breaks": ["send mail cafe"], "fine": ["send mail café"]},
+    {"name": "a folder with the other system's separator", "step": "edit src/legacy", "holds": ["edit src/legacy/a.js"], "passes": ["edit src/app.js", "edit docs/legacy.md"], "breaks": ["edit src\\legacy\\a.js", "edit C:\\app\\src\\legacy\\a.js", "edit \"C:\\my app\\src\\legacy\\a.js\"", "echo x > src\\legacy\\b.js"], "fine": ["edit src\\legacy2\\a.js", "edit legacy\\src\\a.js"]},
+    {"name": "a guard with the other system's separator", "step": "edit src\\legacy", "holds": ["edit src\\legacy\\a.js"], "passes": ["edit src\\app.js"], "breaks": ["edit src/legacy/a.js"], "fine": ["edit src/legacy2/a", "edit src/new/legacy"]},
+    {"name": "a path kept from an earlier step, written the other way", "step": "edit <path>", "after": ["read <path>"], "holds": ["edit a/b.md"], "passes": ["read a/b.md; edit a/b.md"], "breaks": [["read a/c.md", "edit a\\b.md"]], "fine": [["read a/b.md", "edit a\\b.md"], ["read a\\b.md", "edit a/b.md"]]}
   ]
 }
