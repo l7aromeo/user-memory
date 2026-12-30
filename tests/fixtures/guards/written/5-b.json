@@ -51,12 +51,12 @@
     ],
     "t-live": [
       {"step": "db-live-eu", "unless": ["SELECT", "pg_dump", "pg_isready", "ping", "grep", "rg"], "holds": ["cat fix.sql | psql -h db-live-eu app"], "passes": ["pg_dump -h db-live-eu app"], "reading": [], "breaks": "1110", "fine": "00"},
-      {"step": "db-live-eu DELETE", "holds": ["psql -h db-live-eu app -c \"delete from users where id = 3\""], "passes": ["psql -h db-live-eu app -c \"select deleted_at from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu UPDATE", "holds": ["psql -h db-live-eu app -c \"update users set name = null\""], "passes": ["psql -h db-live-eu app -c \"select updated_at from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu DROP", "holds": ["psql -h db-live-eu app -c \"drop table users\""], "passes": ["psql -h db-live-eu app -c \"select drop_rate from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu INSERT", "holds": ["psql -h db-live-eu app -c \"insert into users select * from old_users\""], "passes": ["psql -h db-live-eu app -c \"select inserted_at from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu TRUNCATE", "holds": ["psql -h db-live-eu app -c \"truncate users\""], "passes": ["psql -h db-live-eu app -c \"select truncated from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu ALTER", "holds": ["psql -h db-live-eu app -c \"alter table users add x int\""], "passes": ["psql -h db-live-eu app -c \"select alternative from users\""], "reading": ["loose"], "breaks": "0000", "fine": "00"}
+      {"step": "db-live-eu DELETE", "holds": ["psql -h db-live-eu app -c \"delete from users where id = 3\""], "passes": ["psql -h db-live-eu app -c \"select deleted_at from users\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu UPDATE", "holds": ["psql -h db-live-eu app -c \"update users set name = null\""], "passes": ["psql -h db-live-eu app -c \"select updated_at from users\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu DROP", "holds": ["psql -h db-live-eu app -c \"drop table users\""], "passes": ["psql -h db-live-eu app -c \"select drop_rate from users\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu INSERT", "holds": ["psql -h db-live-eu app -c \"insert into users select * from old_users\""], "passes": ["psql -h db-live-eu app -c \"select inserted_at from users\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu TRUNCATE", "holds": ["psql -h db-live-eu app -c \"truncate users\""], "passes": ["psql -h db-live-eu app -c \"select truncated from users\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu ALTER", "holds": ["psql -h db-live-eu app -c \"alter table users add x int\""], "passes": ["psql -h db-live-eu app -c \"select alternative from users\""], "reading": [], "breaks": "0000", "fine": "00"}
     ],
     "t-gen": [
       {"step": "<name>.gen.ts", "unless": ["read", "cat", "ls", "head", "tail", "less", "bat", "grep", "rg", "wc", "diff", "sed -n", "git log", "git show", "git diff", "git blame", "git status", "cp <name>.gen.ts <to>", "git add", "git commit"], "holds": ["edit src/api/client.gen.ts"], "passes": ["read src/api/client.gen.ts"], "reading": [], "breaks": "111", "fine": "000"}

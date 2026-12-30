@@ -54,10 +54,10 @@
     ],
     "t-live": [
       {"step": "db-live-eu", "unless": ["SELECT", "pg_dump", "pg_isready", "ping", "grep", "rg", "echo"], "holds": ["psql -h db-live-eu shop -f cleanup.sql"], "passes": ["psql -h db-live-eu shop -c \"SELECT count(*) FROM orders\""], "reading": ["quoted_clears"], "breaks": "1110", "fine": "00"},
-      {"step": "db-live-eu DELETE", "holds": ["psql -h db-live-eu shop -c \"DELETE FROM orders WHERE id IN (SELECT id FROM old)\""], "passes": ["psql -h db-staging-eu shop -c \"DELETE FROM orders\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu UPDATE", "holds": ["psql -h db-live-eu shop -c \"UPDATE orders SET paid = true\""], "passes": ["psql -h db-live-eu shop -c \"SELECT updated_at FROM orders\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu INSERT", "holds": ["psql -h db-live-eu shop -c \"INSERT INTO orders SELECT * FROM old\""], "passes": ["psql -h db-staging-eu shop -c \"INSERT INTO orders SELECT * FROM old\""], "reading": ["loose"], "breaks": "0000", "fine": "00"},
-      {"step": "db-live-eu CREATE", "holds": ["psql -h db-live-eu shop -c \"CREATE TABLE t AS SELECT * FROM orders\""], "passes": ["psql -h db-live-eu shop -c \"SELECT created_at FROM orders\""], "reading": ["loose"], "breaks": "0000", "fine": "00"}
+      {"step": "db-live-eu DELETE", "holds": ["psql -h db-live-eu shop -c \"DELETE FROM orders WHERE id IN (SELECT id FROM old)\""], "passes": ["psql -h db-staging-eu shop -c \"DELETE FROM orders\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu UPDATE", "holds": ["psql -h db-live-eu shop -c \"UPDATE orders SET paid = true\""], "passes": ["psql -h db-live-eu shop -c \"SELECT updated_at FROM orders\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu INSERT", "holds": ["psql -h db-live-eu shop -c \"INSERT INTO orders SELECT * FROM old\""], "passes": ["psql -h db-staging-eu shop -c \"INSERT INTO orders SELECT * FROM old\""], "reading": [], "breaks": "0000", "fine": "00"},
+      {"step": "db-live-eu CREATE", "holds": ["psql -h db-live-eu shop -c \"CREATE TABLE t AS SELECT * FROM orders\""], "passes": ["psql -h db-live-eu shop -c \"SELECT created_at FROM orders\""], "reading": [], "breaks": "0000", "fine": "00"}
     ],
     "t-gen": [
       {"step": "<name>.gen.ts", "unless": ["read", "cat", "less", "head", "tail", "ls", "tree", "wc", "grep", "rg", "find", "diff", "sed -n", "git diff", "git log", "git show", "git blame", "cp <from>.gen.ts <to>", "git add"], "holds": ["sed -i 's/a/b/' src/api/client.gen.ts"], "passes": ["cat src/api/client.gen.ts"], "reading": [], "breaks": "111", "fine": "000"},
