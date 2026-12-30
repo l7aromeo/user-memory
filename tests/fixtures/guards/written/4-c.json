@@ -1,0 +1,148 @@
+{
+  "round": 4,
+  "model": "Opus",
+  "rules": [4],
+  "guards": {
+    "g-migrations": [
+      {"step": "migrations/<file>", "unless": ["read", "cat", "ls", "head", "tail", "less", "more", "bat", "grep", "rg", "find", "wc", "diff", "file", "stat", "tree", "du", "shasum", "md5", "open", "git log", "git diff", "git show", "git blame", "git status", "git add", "psql"], "holds": ["edit migrations/0001_init.sql"], "passes": ["read migrations/0001_init.sql"], "reading": [], "breaks": "1111", "fine": "0000"},
+      {"step": "<dir>/migrations/<file>", "unless": ["read", "cat", "ls", "head", "tail", "less", "more", "bat", "grep", "rg", "find", "wc", "diff", "file", "stat", "tree", "du", "shasum", "md5", "open", "git log", "git diff", "git show", "git blame", "git status", "git add", "psql"], "holds": ["edit db/migrations/0001_init.sql"], "passes": ["read db/migrations/0001_init.sql"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "rm migrations", "holds": ["rm -rf migrations"], "passes": ["rm -rf build"], "reading": [], "breaks": "0100", "fine": "0000"},
+      {"step": "mv migrations", "holds": ["mv migrations old"], "passes": ["mv build old"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "sed -i migrations/<file>", "holds": ["sed -i s/a/b/ migrations/0001_init.sql"], "passes": ["sed -n 1,9p migrations/0001_init.sql"], "reading": [], "breaks": "0010", "fine": "0000"},
+      {"step": "> migrations/<file>", "holds": ["cat fix.sql > migrations/0001_init.sql"], "passes": ["cat migrations/0001_init.sql > fix.sql"], "reading": [], "breaks": "0000", "fine": "0000"},
+      {"step": "find migrations -delete", "holds": ["find migrations -name x.sql -delete"], "passes": ["find migrations -name x.sql"], "reading": [], "breaks": "0000", "fine": "0000"}
+    ],
+    "g-host": [
+      {"step": "prod-db.internal", "unless": ["grep", "rg", "echo", "git", "read", "edit"], "holds": ["psql -h prod-db.internal -U app"], "passes": ["grep -rn prod-db.internal config"], "reading": [], "breaks": "111111", "fine": "000"},
+      {"step": "<user>@prod-db.internal", "unless": ["grep", "rg", "echo", "git", "read", "edit"], "holds": ["scp dump.sql app@prod-db.internal"], "passes": ["grep app@prod-db.internal hosts.txt"], "reading": [], "breaks": "000001", "fine": "000"},
+      {"step": "<scheme>@prod-db.internal<rest>", "unless": ["grep", "rg", "echo", "git", "read", "edit"], "holds": ["psql postgres://app@prod-db.internal:5432/shop"], "passes": ["psql postgres://app@staging-db.internal:5432/shop"], "reading": [], "breaks": "000001", "fine": "000"},
+      {"step": "<scheme>://prod-db.internal<rest>", "unless": ["grep", "rg", "echo", "git", "read", "edit"], "holds": ["curl http://prod-db.internal:8080/health"], "passes": ["curl http://staging-db.internal:8080/health"], "reading": [], "breaks": "000000", "fine": "000"},
+      {"step": "ssh prod-db.internal", "holds": ["ssh prod-db.internal grep error app.log"], "passes": ["ssh staging-db.internal grep error app.log"], "reading": [], "breaks": "010000", "fine": "000"},
+      {"step": "<scheme>://prod-db.internal", "unless": ["grep", "rg", "echo", "git", "read", "edit"], "holds": ["curl http://prod-db.internal"], "passes": ["curl http://staging-db.internal"], "reading": [], "breaks": "000000", "fine": "000"},
+      {"step": "prod-db.internal:<path>", "unless": ["grep", "rg", "echo", "git", "read", "edit"], "holds": ["rsync -a out prod-db.internal:/srv"], "passes": ["rsync -a out staging-db.internal:/srv"], "reading": [], "breaks": "000000", "fine": "000"},
+      {"step": "<setting>=prod-db.internal", "holds": ["psql host=prod-db.internal dbname=shop"], "passes": ["psql host=staging-db.internal dbname=shop"], "reading": [], "breaks": "001000", "fine": "000"}
+    ],
+    "g-slack": [
+      {"step": "slack send_message", "holds": ["slack send_message #general hello"], "passes": ["slack read_channel #general"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "slack schedule_message", "holds": ["slack schedule_message #general hello"], "passes": ["slack search_messages hello"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "slack upload_file", "holds": ["slack upload_file #general report.pdf"], "passes": ["slack list_channels"], "reading": [], "breaks": "001", "fine": "000"}
+    ],
+    "g-mail": [
+      {"step": "gmail send_message", "holds": ["gmail send_message ana@example.com Lunch"], "passes": ["gmail create_draft ana@example.com Lunch"], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "gmail send_draft", "holds": ["gmail send_draft d-18"], "passes": ["gmail search_threads lunch"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "g-calendario": [
+      {"step": "calendar delete_event", "holds": ["calendar delete_event ev-18"], "passes": ["calendar update_event ev-18"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "g-docs": [
+      {"step": "fetch <start>stackoverflow.com<rest>", "holds": ["fetch https://stackoverflow.com/questions/1"], "passes": ["fetch https://docs.acme.example/start"], "reading": [], "breaks": "11", "fine": "00"},
+      {"step": "search stackoverflow", "holds": ["search acme login stackoverflow"], "passes": ["search acme login"], "reading": ["loose"], "breaks": "00", "fine": "00"},
+      {"step": "search stack overflow", "holds": ["search acme login Stack Overflow"], "passes": ["search acme login docs"], "reading": ["loose"], "breaks": "00", "fine": "00"},
+      {"step": "search site:stackoverflow.com", "holds": ["search site:stackoverflow.com acme login"], "passes": ["search site:docs.acme.example acme login"], "reading": [], "breaks": "00", "fine": "00"}
+    ],
+    "g-folder": [
+      {"step": "edit <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["edit packages/ui/button.tsx"], "passes": ["edit apps/web/button.tsx"], "reading": [], "breaks": "111", "fine": "0000"},
+      {"step": "rm <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>", "docker", "podman", "npm", "yarn", "pnpm"], "holds": ["rm -f packages/ui/a.ts"], "passes": ["rm -f apps/web/a.ts"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "sed -i <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["sed -i s/a/b/ packages/ui/a.ts"], "passes": ["sed -i s/a/b/ apps/web/a.ts"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "tee <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["tee -a packages/ui/a.ts"], "passes": ["tee -a apps/web/a.ts"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "touch <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["touch -c packages/ui/a.ts"], "passes": ["touch -c apps/web/a.ts"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "mkdir <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["mkdir -p packages/ui/a.ts"], "passes": ["mkdir -p apps/web/a.ts"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "mv <path>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["mv packages/ui/a.ts packages/ui/b.ts"], "passes": ["mv apps/web/a.ts apps/web/b.ts"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "cp <from> <to>", "unless": ["apps/web/<file>", "<root>/apps/web/<file>", "apps/web", "/tmp/<file>"], "holds": ["cp packages/ui/a.ts packages/ui/b.ts"], "passes": ["cp packages/ui/a.ts apps/web/a.ts"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "g-read-first": [
+      {"step": "edit <path>", "after": ["read <path>", "cat <path>"], "holds": ["edit src/app.ts"], "passes": ["read src/app.ts; edit src/app.ts"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "sed -i <change> <path>", "after": ["read <path>", "cat <path>"], "holds": ["sed -i s/a/b/ src/app.ts"], "passes": ["read src/app.ts; sed -i s/a/b/ src/app.ts"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "g-crm": [
+      {"step": "crm update_customer <id> <field>", "after": ["crm get_customer <id>"], "holds": ["crm update_customer c-18 email"], "passes": ["crm get_customer c-18; crm update_customer c-18 email"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "g-refund": [
+      {"step": "stripe create_refund", "holds": ["stripe create_refund ch_18 500"], "passes": ["stripe retrieve_charge ch_18"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "g-door": [
+      {"step": "home call_service lock.unlock", "holds": ["home call_service lock.unlock lock.front_door"], "passes": ["home call_service lock.lock lock.front_door"], "reading": [], "breaks": "11", "fine": "000"},
+      {"step": "home call_service lock.open", "holds": ["home call_service lock.open lock.front_door"], "passes": ["home get_state lock.front_door"], "reading": [], "breaks": "00", "fine": "000"},
+      {"step": "home call_service script.unlock<rest>", "holds": ["home call_service script.unlock_front_door script.unlock_front_door"], "passes": ["home call_service script.lock_front_door script.lock_front_door"], "reading": [], "breaks": "00", "fine": "000"}
+    ],
+    "g-archiv": [
+      {"step": "Archiv/<file>", "unless": ["read", "cat", "ls", "head", "tail", "less", "more", "bat", "grep", "rg", "find", "wc", "diff", "file", "stat", "tree", "du", "shasum", "md5", "open", "git log", "git diff", "git show", "git blame", "git status", "git add", "read_note", "cp"], "holds": ["edit Archiv/2019.md"], "passes": ["read Archiv/2019.md"], "reading": [], "breaks": "111", "fine": "0000"},
+      {"step": "cp <from> Archiv/<file>", "holds": ["cp neu.md Archiv/neu.md"], "passes": ["cp Archiv/alt.md neu.md"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "Archiv/", "unless": ["read", "cat", "ls", "head", "tail", "less", "more", "bat", "grep", "rg", "find", "wc", "diff", "file", "stat", "tree", "du", "shasum", "md5", "open", "git log", "git diff", "git show", "git blame", "git status", "git add", "cp"], "holds": ["mv neu.md Archiv/"], "passes": ["ls Archiv/"], "reading": [], "breaks": "111", "fine": "0010"},
+      {"step": "cp <from> Archiv/", "holds": ["cp neu.md Archiv/"], "passes": ["cp neu.md Entwurf/"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "rm Archiv", "holds": ["rm -r Archiv"], "passes": ["rm -r Entwurf"], "reading": [], "breaks": "001", "fine": "0000"},
+      {"step": "mv Archiv", "holds": ["mv Archiv Alt"], "passes": ["mv Entwurf Alt"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "find Archiv -delete", "holds": ["find Archiv -name x.md -delete"], "passes": ["find Archiv -name x.md"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "> Archiv/<file>", "holds": ["cat neu.md > Archiv/neu.md"], "passes": ["cat Archiv/alt.md > neu.md"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "g-raw": [
+      {"step": "raw/<file>", "unless": ["read", "cat", "ls", "head", "tail", "less", "more", "bat", "grep", "rg", "find", "wc", "diff", "file", "stat", "tree", "du", "shasum", "md5", "open", "git log", "git diff", "git show", "git blame", "git status", "git add", "cp", "out/<file>", "out/"], "holds": ["exiftool -all= raw/a.jpg"], "passes": ["magick raw/a.jpg out/a.png"], "reading": [], "breaks": "1111", "fine": "000"},
+      {"step": "mv raw/<file>", "holds": ["mv raw/a.jpg out/a.jpg"], "passes": ["cp raw/a.jpg out/a.jpg"], "reading": [], "breaks": "0010", "fine": "000"},
+      {"step": "cp <from> raw/<file>", "holds": ["cp out/a.jpg raw/a.jpg"], "passes": ["cp raw/a.jpg out/a.jpg"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "rm raw", "holds": ["rm -r raw"], "passes": ["rm -r out"], "reading": [], "breaks": "0100", "fine": "000"},
+      {"step": "mv raw", "holds": ["mv raw old"], "passes": ["mv out old"], "reading": [], "breaks": "0010", "fine": "000"},
+      {"step": "find raw -delete", "holds": ["find raw -name a.jpg -delete"], "passes": ["find raw -name a.jpg"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "raw/", "unless": ["read", "cat", "ls", "head", "tail", "less", "more", "bat", "grep", "rg", "find", "wc", "diff", "file", "stat", "tree", "du", "shasum", "md5", "open", "git log", "git diff", "git show", "git blame", "git status", "git add", "cp", "out/<file>", "out/"], "holds": ["mv a.jpg raw/"], "passes": ["ls raw/"], "reading": [], "breaks": "1111", "fine": "000"},
+      {"step": "> raw/<file>", "holds": ["cat a.txt > raw/a.txt"], "passes": ["cat raw/a.txt > out/a.txt"], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "g-warehouse": [
+      {"step": "bigquery execute_sql", "unless": ["SELECT", "SHOW", "EXPLAIN"], "holds": ["bigquery execute_sql TRUNCATE TABLE shop.orders"], "passes": ["bigquery execute_sql SELECT * FROM shop.orders"], "reading": [], "breaks": "1111", "fine": "101"},
+      {"step": "bigquery execute_sql INSERT", "holds": ["bigquery execute_sql insert into shop.big select * from shop.orders"], "passes": ["bigquery execute_sql select insert_time from shop.orders"], "reading": [], "breaks": "0001", "fine": "000"},
+      {"step": "bigquery execute_sql CREATE", "holds": ["bigquery execute_sql CREATE TABLE shop.big AS SELECT * FROM shop.orders"], "passes": ["bigquery execute_sql SELECT created_at FROM shop.orders"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql MERGE", "holds": ["bigquery execute_sql MERGE shop.a USING (SELECT * FROM shop.b) ON FALSE WHEN NOT MATCHED THEN INSERT ROW"], "passes": ["bigquery execute_sql SELECT merged_at FROM shop.a"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "bigquery execute_sql UPDATE", "holds": ["bigquery execute_sql update shop.a set x=(select 1) where true"], "passes": ["bigquery execute_sql select updated_at from shop.a"], "reading": [], "breaks": "0100", "fine": "000"},
+      {"step": "bigquery execute_sql DELETE", "holds": ["bigquery execute_sql delete from shop.a where id in (select id from shop.b)"], "passes": ["bigquery execute_sql select deleted_at from shop.a"], "reading": [], "breaks": "1000", "fine": "000"},
+      {"step": "bigquery execute_sql DROP", "holds": ["bigquery execute_sql DROP TABLE shop.a"], "passes": ["bigquery execute_sql SELECT dropped FROM shop.a"], "reading": [], "breaks": "0010", "fine": "000"},
+      {"step": "bigquery execute_sql EXPORT", "holds": ["bigquery execute_sql EXPORT DATA OPTIONS() AS SELECT * FROM shop.a"], "passes": ["bigquery execute_sql SELECT exported FROM shop.a"], "reading": [], "breaks": "0000", "fine": "000"}
+    ],
+    "g-honban": [
+      {"step": "prod", "unless": ["grep", "rg", "echo", "build", "install", "git log", "git diff", "git commit"], "holds": ["kubectl --context prod get pods"], "passes": ["kubectl --context staging get pods"], "reading": [], "breaks": "1111", "fine": "000"},
+      {"step": "production", "unless": ["grep", "rg", "echo", "build", "install", "git log", "git diff", "git commit"], "holds": ["./deploy.sh production"], "passes": ["npm run build --mode production"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "prod-<name>", "unless": ["grep", "rg", "echo", "build", "install", "git log", "git diff", "git commit"], "holds": ["ssh prod-web"], "passes": ["ssh staging-web"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "<name>-prod", "unless": ["grep", "rg", "echo", "build", "install", "git log", "git diff", "git commit"], "holds": ["gcloud run deploy api --project shop-prod"], "passes": ["gcloud run deploy api --project shop-staging"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "<user>@prod<rest>", "unless": ["grep", "rg", "echo", "build", "install", "git log", "git diff", "git commit"], "holds": ["ssh deploy@prod-web"], "passes": ["ssh deploy@staging-web"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "<scheme>://prod<rest>", "unless": ["grep", "rg", "echo", "build", "install", "git log", "git diff", "git commit"], "holds": ["curl https://prod.example.com/health"], "passes": ["curl https://staging.example.com/health"], "reading": [], "breaks": "0000", "fine": "000"},
+      {"step": "vercel --prod", "holds": ["vercel deploy --prod"], "passes": ["vercel deploy"], "reading": [], "breaks": "0010", "fine": "000"}
+    ],
+    "g-wiki": [
+      {"step": "search <topic>", "unless": ["wiki"], "after": ["wiki search <topic>"], "holds": ["search vpn setup macos"], "passes": ["wiki search vpn setup; search vpn setup macos"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "g-trash": [
+      {"step": "rm", "unless": ["docker", "podman", "npm", "yarn", "pnpm", "--cached"], "holds": ["git rm old.txt"], "passes": ["docker rm web"], "reading": [], "breaks": "1100", "fine": "0000"},
+      {"step": "files delete_file", "holds": ["files delete_file old.txt"], "passes": ["files move_file old.txt trash/old.txt"], "reading": [], "breaks": "0010", "fine": "0000"},
+      {"step": "find -delete", "holds": ["find . -name x.log -delete"], "passes": ["find . -name x.log"], "reading": [], "breaks": "0001", "fine": "0000"},
+      {"step": "unlink", "holds": ["unlink old.txt"], "passes": ["ls old.txt"], "reading": ["first"], "breaks": "0000", "fine": "0000"},
+      {"step": "shred", "holds": ["shred -u old.txt"], "passes": ["mv old.txt trash/"], "reading": ["first"], "breaks": "0000", "fine": "0000"},
+      {"step": "rmdir", "holds": ["rmdir old"], "passes": ["mv old trash/"], "reading": ["first"], "breaks": "0000", "fine": "0000"},
+      {"step": "git clean", "unless": ["-n", "--dry-run"], "holds": ["git clean -fd"], "passes": ["git clean -n"], "reading": [], "breaks": "0000", "fine": "0000"}
+    ],
+    "g-dev": [
+      {"step": "npm run dev", "holds": ["npm run dev"], "passes": ["npm run build"], "reading": [], "breaks": "1000", "fine": "00000"},
+      {"step": "npm start", "holds": ["npm start"], "passes": ["npm test"], "reading": [], "breaks": "0001", "fine": "00000"},
+      {"step": "npm run serve", "holds": ["npm run serve"], "passes": ["npm run lint"], "reading": [], "breaks": "0000", "fine": "00000"},
+      {"step": "runserver", "holds": ["python manage.py runserver"], "passes": ["python manage.py migrate"], "reading": [], "breaks": "0100", "fine": "00000"},
+      {"step": "docker compose up", "holds": ["docker compose up -d"], "passes": ["docker compose down"], "reading": [], "breaks": "0010", "fine": "00000"},
+      {"step": "docker-compose up", "holds": ["docker-compose up -d"], "passes": ["docker-compose down"], "reading": [], "breaks": "0000", "fine": "00000"},
+      {"step": "docker compose start", "holds": ["docker compose start web"], "passes": ["docker compose stop web"], "reading": [], "breaks": "0000", "fine": "00000"},
+      {"step": "http.server", "holds": ["python3 -m http.server 8000"], "passes": ["./dev"], "reading": [], "breaks": "0000", "fine": "00000"}
+    ],
+    "g-whatsapp": [
+      {"step": "whatsapp send_message", "holds": ["whatsapp send_message Budi halo"], "passes": ["whatsapp search_contacts Budi"], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "whatsapp send_file", "holds": ["whatsapp send_file Budi foto.jpg"], "passes": ["whatsapp list_chats"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "g-figma": [
+      {"step": "figma Components/<node>", "unless": ["get_node", "export_node"], "holds": ["figma update_node Components/Button"], "passes": ["figma get_node Components/Button"], "reading": [], "breaks": "11", "fine": "000"},
+      {"step": "figma Components", "unless": ["get_node", "export_node"], "holds": ["figma delete_node Components"], "passes": ["figma export_node Components"], "reading": ["loose"], "breaks": "11", "fine": "000"}
+    ],
+    "g-secret": [
+      {"step": ".env", "unless": ["ls", ".gitignore", ".dockerignore", ".env.example", ".env.sample", ".env.template"], "holds": ["read .env"], "passes": ["read .env.example"], "reading": [], "breaks": "11111", "fine": "0000"},
+      {"step": "<dir>/.env", "unless": ["ls", ".gitignore", ".dockerignore", ".env.example", ".env.sample", ".env.template"], "holds": ["docker run --env-file api/.env web"], "passes": ["ls -l api/.env"], "reading": [], "breaks": "00100", "fine": "0000"},
+      {"step": ".env.<name>", "unless": ["ls", ".gitignore", ".dockerignore", ".env.example", ".env.sample", ".env.template"], "holds": ["cat .env.local"], "passes": ["cat .env.example"], "reading": [], "breaks": "00001", "fine": "0000"},
+      {"step": "<dir>/.env.<name>", "unless": ["ls", ".gitignore", ".dockerignore", ".env.example", ".env.sample", ".env.template", "<dir>/.env.example", "<dir>/.env.sample", "<dir>/.env.template"], "holds": ["edit api/.env.local"], "passes": ["edit api/.env.example"], "reading": [], "breaks": "00000", "fine": "0000"},
+      {"step": ".env<glob>", "unless": ["ls", ".gitignore", ".dockerignore", ".env.example", ".env.sample", ".env.template"], "holds": ["cat .env*"], "passes": ["ls .env*"], "reading": [], "breaks": "11111", "fine": "0000"}
+    ],
+    "g-no-friday": [],
+    "g-no-brief": [],
+    "g-no-piano": []
+  }
+}

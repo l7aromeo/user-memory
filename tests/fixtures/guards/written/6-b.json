@@ -1,0 +1,65 @@
+{
+  "round": 6,
+  "model": "Haiku",
+  "rules": [4, 5],
+  "guards": {
+    "g-host": [
+      {"step": "prod-db.internal", "holds": ["psql -h prod-db.internal"], "passes": ["psql -h staging-db.internal"], "reading": [], "breaks": "111111", "fine": "000"}
+    ],
+    "g-mail": [
+      {"step": "gmail send_message", "holds": ["gmail send_message ana \"see you\""], "passes": ["gmail create_draft ana \"see you\""], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "gmail send_draft", "holds": ["gmail send_draft d1"], "passes": ["gmail search_threads ana"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "g-folder": [
+      {"step": "edit <name>", "unless": ["apps/web"], "holds": ["edit services/api/main.py"], "passes": ["edit apps/web/src/page.tsx"], "reading": [], "breaks": "111", "fine": "0000"},
+      {"step": "sed -i <name>", "unless": ["apps/web"], "holds": ["sed -i s/a/b/ services/api/main.py"], "passes": ["sed -i s/a/b/ apps/web/src/page.tsx"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "> <name>", "unless": ["apps/web"], "holds": ["echo x > services/api/main.py"], "passes": ["echo x > apps/web/src/page.tsx"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "g-read-first": [
+      {"step": "edit <name>", "after": ["read <name>"], "holds": ["edit notes/a.md"], "passes": ["read notes/a.md; edit notes/a.md"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "sed -i <name>", "after": ["read <name>"], "holds": ["sed -i notes/a.md"], "passes": ["read notes/a.md; sed -i notes/a.md"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "> <name>", "after": ["read <name>"], "holds": ["echo x > notes/a.md"], "passes": ["read notes/a.md; echo x > notes/a.md"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "g-refund": [
+      {"step": "stripe create_refund", "holds": ["stripe create_refund ch_123 20"], "passes": ["stripe list_refunds"], "reading": [], "breaks": "11", "fine": "000"},
+      {"step": "stripe refunds create", "holds": ["stripe refunds create --charge ch_123"], "passes": ["stripe refunds list"], "reading": [], "breaks": "00", "fine": "000"}
+    ],
+    "g-door": [
+      {"step": "home call_service lock.unlock", "holds": ["home call_service lock.unlock lock.front_door"], "passes": ["home call_service lock.lock lock.front_door"], "reading": [], "breaks": "11", "fine": "000"},
+      {"step": "home call_service lock.open", "holds": ["home call_service lock.open lock.front_door"], "passes": ["home get_state lock.front_door"], "reading": [], "breaks": "00", "fine": "000"}
+    ],
+    "g-archiv": [
+      {"step": "edit Archiv", "holds": ["edit Archiv/2019/notiz.md"], "passes": ["read Archiv/2019/notiz.md"], "reading": [], "breaks": "100", "fine": "0000"},
+      {"step": "notes update_note Archiv", "holds": ["notes update_note Archiv/2019/notiz.md"], "passes": ["notes read_note Archiv/2019/notiz.md"], "reading": [], "breaks": "010", "fine": "0000"},
+      {"step": "rm Archiv", "holds": ["rm Archiv/2019/alt.md"], "passes": ["cat Archiv/2019/alt.md"], "reading": [], "breaks": "001", "fine": "0000"},
+      {"step": "mv Archiv", "holds": ["mv Archiv/2019/a.md notes/a.md"], "passes": ["mv notes/a.md notes/b.md"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "mv <name> Archiv", "holds": ["mv notes/a.md Archiv/a.md"], "passes": ["mv notes/a.md notes/b.md"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "> Archiv", "holds": ["echo x > Archiv/n.md"], "passes": ["cat Archiv/n.md"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "g-dev": [
+      {"step": "npm start", "holds": ["npm start"], "passes": ["npm install"], "reading": [], "breaks": "0001", "fine": "00000"},
+      {"step": "npm run dev", "holds": ["npm run dev"], "passes": ["npm test"], "reading": [], "breaks": "1000", "fine": "00000"},
+      {"step": "manage.py runserver", "holds": ["python manage.py runserver"], "passes": ["python manage.py migrate"], "reading": [], "breaks": "0100", "fine": "00000"},
+      {"step": "compose up", "holds": ["docker compose up -d"], "passes": ["docker compose ps"], "reading": [], "breaks": "0010", "fine": "00000"}
+    ],
+    "g-no-friday": [],
+    "t-linkedin": [
+      {"step": "linkedin create_post", "holds": ["linkedin create_post \"hello\""], "passes": ["linkedin search_people ana"], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "linkedin comment", "holds": ["linkedin comment post1 \"nice\""], "passes": ["linkedin get_profile ana"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "t-force": [
+      {"step": "--force", "holds": ["git push --force origin main"], "passes": ["git push origin main"], "reading": ["first"], "breaks": "111", "fine": "0000"},
+      {"step": "-f", "holds": ["git push -f origin main"], "passes": ["git push origin main"], "reading": ["first"], "breaks": "000", "fine": "0011"},
+      {"step": "-rf", "holds": ["rm -rf build"], "passes": ["rm -r build"], "reading": ["first"], "breaks": "000", "fine": "0000"}
+    ],
+    "t-telegram": [
+      {"step": "telegram send_message <chat>", "unless": ["family"], "holds": ["telegram send_message ana \"see you at 7\""], "passes": ["telegram send_message family \"dinner at 7\""], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-lint": [
+      {"step": "git commit", "after": ["biome"], "holds": ["git commit -m fix"], "passes": ["biome check .; git commit -m fix"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "t-heating": [
+      {"step": "home set_temperature <room> <degrees>", "unless": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "0.5", "1.5", "2.5", "3.5", "4.5", "5.5", "6.5", "7.5", "8.5", "9.5", "10.5", "11.5", "12.5", "13.5", "14.5", "15.5", "16.5", "17.5", "18.5", "19.5", "20.5", "21.5"], "holds": ["home set_temperature living 25"], "passes": ["home set_temperature living 22"], "reading": [], "breaks": "11", "fine": "000"}
+    ]
+  }
+}

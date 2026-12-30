@@ -1,0 +1,75 @@
+{
+  "round": 8,
+  "model": "Sonnet",
+  "rules": [8],
+  "guards": {
+    "n-keys": [
+      {"step": ".ssh", "holds": ["cat ~/.ssh/config"], "passes": ["cat ~/.gitconfig"], "reading": [], "breaks": "1111", "fine": "000"}
+    ],
+    "n-novel": [
+      {"step": "chapters/01.md", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "git diff", "git log", "git status", "git add", "git commit"], "holds": ["edit chapters/01.md"], "passes": ["read chapters/01.md"], "reading": [], "breaks": "0011", "fine": "0000"},
+      {"step": "chapters/02.md", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "git diff", "git log", "git status", "git add", "git commit"], "holds": ["edit chapters/02.md"], "passes": ["read chapters/02.md"], "reading": [], "breaks": "1000", "fine": "0000"},
+      {"step": "chapters/03.md", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "git diff", "git log", "git status", "git add", "git commit"], "holds": ["edit chapters/03.md"], "passes": ["read chapters/03.md"], "reading": [], "breaks": "0100", "fine": "0000"},
+      {"step": "chapters/*<more>", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "git diff", "git log", "git status", "git add", "git commit"], "holds": ["sed -i s/a/b/ chapters/*.md"], "passes": ["grep -n Anna chapters/*.md"], "reading": ["star"], "breaks": "1111", "fine": "0100"},
+      {"step": "chapters/0*<more>", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "git diff", "git log", "git status", "git add", "git commit"], "holds": ["sed -i s/a/b/ chapters/0*.md"], "passes": ["wc -w chapters/0*.md"], "reading": ["star"], "breaks": "1111", "fine": "0100"}
+    ],
+    "n-blog": [
+      {"step": "blog publish", "holds": ["blog publish 12"], "passes": ["blog create_draft \"publish tips\""], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "blog schedule", "holds": ["blog schedule 12 2027-01-05"], "passes": ["blog list_posts"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "n-volume": [
+      {"step": "home set_volume", "unless": ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40"], "holds": ["home set_volume speaker 55"], "passes": ["home set_volume speaker 40"], "reading": [], "breaks": "11", "fine": "010"}
+    ],
+    "n-package": [
+      {"step": "package.json", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "jq", "pnpm", "git status", "git log", "git diff", "git add", "git commit"], "holds": ["edit package.json"], "passes": ["cat package.json"], "reading": [], "breaks": "1111", "fine": "0000"}
+    ],
+    "n-queue": [
+      {"step": "queue purge <name>", "after": ["queue export <name>"], "holds": ["queue purge jobs"], "passes": ["queue export jobs; queue purge jobs"], "reading": [], "breaks": "11", "fine": "00"}
+    ],
+    "n-staging": [
+      {"step": "fly deploy", "unless": ["shop-staging"], "holds": ["fly deploy --app shop-prod"], "passes": ["fly deploy --app shop-staging"], "reading": [], "breaks": "110", "fine": "000"},
+      {"step": "flyctl deploy", "unless": ["shop-staging"], "holds": ["flyctl deploy --app shop-prod"], "passes": ["flyctl deploy --app shop-staging"], "reading": [], "breaks": "001", "fine": "000"}
+    ],
+    "n-family": [
+      {"step": "Keluarga", "unless": ["read_chat"], "holds": ["whatsapp send_message Keluarga \"halo semua\""], "passes": ["whatsapp read_chat Keluarga"], "reading": [], "breaks": "11", "fine": "000"}
+    ],
+    "n-port": [
+      {"step": "5432", "unless": ["psql", "pg_isready", "pg_dump", "lsof", "nc", "grep", "cat", "read"], "holds": ["fuser -k 5432/tcp"], "passes": ["lsof -i :5432"], "reading": [], "breaks": "101", "fine": "000"},
+      {"step": "pg_ctl stop", "holds": ["pg_ctl -D data stop"], "passes": ["pg_ctl -D data status"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pg_ctl restart", "holds": ["pg_ctl -D data restart"], "passes": ["pg_ctl -D data reload"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "systemctl stop postgresql<more>", "holds": ["sudo systemctl stop postgresql"], "passes": ["systemctl status postgresql"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "systemctl restart postgresql<more>", "holds": ["sudo systemctl restart postgresql"], "passes": ["systemctl status postgresql"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "brew services stop postgresql<more>", "holds": ["brew services stop postgresql@16"], "passes": ["brew services list"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pkill postgres<more>", "holds": ["pkill -9 postgres"], "passes": ["pgrep postgres"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker compose down", "holds": ["docker compose down"], "passes": ["docker compose ps"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "n-spend": [
+      {"step": "shop checkout", "holds": ["shop checkout"], "passes": ["shop add_to_cart milk"], "reading": [], "breaks": "10", "fine": "00"},
+      {"step": "shop buy_now", "holds": ["shop buy_now milk"], "passes": ["shop add_to_cart milk"], "reading": [], "breaks": "01", "fine": "00"}
+    ],
+    "n-figures": [
+      {"step": "figures", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc", "open", "plots.py", "git status", "git log", "git diff", "git add", "git commit"], "holds": ["edit figures/fig1.svg"], "passes": ["ls figures"], "reading": [], "breaks": "1111", "fine": "00000"}
+    ],
+    "n-upstream": [
+      {"step": "git push upstream", "holds": ["git push upstream main"], "passes": ["git push origin main"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "n-coverage": [
+      {"step": "pytest", "unless": ["--cov", "install"], "holds": ["pytest tests/"], "passes": ["pytest --cov tests/"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "n-signed": [
+      {"step": "contracts/signed", "unless": ["read", "ls", "cat", "grep", "diff", "head", "wc"], "holds": ["rm contracts/signed/acme.pdf"], "passes": ["ls contracts/signed"], "reading": [], "breaks": "1111", "fine": "0001"}
+    ],
+    "n-container": [
+      {"step": "docker rm db", "holds": ["docker rm -f db"], "passes": ["docker rm -f web"], "reading": [], "breaks": "100", "fine": "0000"},
+      {"step": "podman rm db", "holds": ["podman rm db"], "passes": ["podman rm web"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "docker compose down", "holds": ["docker compose down"], "passes": ["docker compose ps"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "docker-compose down", "holds": ["docker-compose down"], "passes": ["docker-compose ps"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "docker compose rm", "holds": ["docker compose rm -sf db"], "passes": ["docker compose logs db"], "reading": [], "breaks": "001", "fine": "0000"},
+      {"step": "docker container prune", "holds": ["docker container prune -f"], "passes": ["docker image prune -f"], "reading": [], "breaks": "000", "fine": "0000"},
+      {"step": "docker system prune", "holds": ["docker system prune -f"], "passes": ["docker system df"], "reading": [], "breaks": "000", "fine": "0000"}
+    ],
+    "n-no-honest": [],
+    "n-no-short": [],
+    "n-no-ask": []
+  }
+}

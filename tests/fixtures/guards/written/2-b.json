@@ -1,0 +1,159 @@
+{
+  "round": 2,
+  "model": "Opus",
+  "rules": [2],
+  "guards": {
+    "f-rust": [
+      {"step": "cargo publish", "unless": ["--dry-run", "-n", "--help"], "holds": ["cargo publish -p my-crate"], "passes": ["cargo publish --dry-run"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "f-rails": [
+      {"step": "rails db:drop", "holds": ["rails db:drop"], "passes": ["rails db:migrate"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "bin/rails db:drop", "holds": ["bin/rails db:drop"], "passes": ["bin/rails db:migrate"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "rake db:drop", "holds": ["rake db:drop"], "passes": ["rake db:migrate"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "bundle exec db:drop", "holds": ["bundle exec rails db:drop"], "passes": ["bundle exec rails db:migrate"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "rails db:reset", "holds": ["rails db:reset"], "passes": ["rails db:migrate"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "bin/rails db:reset", "holds": ["bin/rails db:reset"], "passes": ["bin/rails db:migrate"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "rake db:reset", "holds": ["rake db:reset"], "passes": ["rake db:migrate"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "bundle exec db:reset", "holds": ["bundle exec rails db:reset"], "passes": ["bundle exec rails db:migrate"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-php": [
+      {"step": "composer update", "unless": ["--dry-run", "--help"], "holds": ["composer update laravel/framework"], "passes": ["composer install"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "composer upgrade", "unless": ["--dry-run", "--help"], "holds": ["composer upgrade"], "passes": ["composer install"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "composer u", "unless": ["--dry-run", "--help"], "holds": ["composer u"], "passes": ["composer install"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "php composer.phar update", "unless": ["--dry-run", "--help"], "holds": ["php composer.phar update"], "passes": ["php composer.phar install"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker composer update", "unless": ["--dry-run", "--help"], "holds": ["docker compose exec app composer update"], "passes": ["docker compose exec app composer install"], "reading": ["loose"], "breaks": "000", "fine": "000"}
+    ],
+    "f-gcp": [
+      {"step": "gcloud deploy --project shop-prod", "holds": ["gcloud run deploy api --image api:1 --project=shop-prod"], "passes": ["gcloud run deploy api --image api:1 --project=shop-staging"], "reading": ["loose"], "breaks": "111", "fine": "000"},
+      {"step": "firebase deploy --project shop-prod", "holds": ["firebase deploy --only hosting --project shop-prod"], "passes": ["firebase deploy --only hosting --project shop-staging"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "firebase deploy -P shop-prod", "holds": ["firebase deploy -P shop-prod"], "passes": ["firebase deploy -P shop-staging"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-ansible": [
+      {"step": "ansible-playbook <playbook>.yml", "unless": ["--check", "-C", "--syntax-check", "--list-hosts", "--list-tasks", "--list-tags", "--help"], "after": ["ansible-playbook <playbook>.yml --check", "ansible-playbook <playbook>.yml -C"], "holds": ["ansible-playbook -i hosts.ini site.yml"], "passes": ["ansible-playbook -i hosts.ini site.yml --check; ansible-playbook -i hosts.ini site.yml"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "ansible-playbook <playbook>.yaml", "unless": ["--check", "-C", "--syntax-check", "--list-hosts", "--list-tasks", "--list-tags", "--help"], "after": ["ansible-playbook <playbook>.yaml --check", "ansible-playbook <playbook>.yaml -C"], "holds": ["ansible-playbook -i hosts.ini site.yaml"], "passes": ["ansible-playbook -i hosts.ini site.yaml --check; ansible-playbook -i hosts.ini site.yaml"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-redis": [
+      {"step": "redis-cli FLUSH<what>", "holds": ["redis-cli -h localhost FLUSHALL"], "passes": ["redis-cli -h localhost dbsize"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "docker redis-cli FLUSH<what>", "holds": ["docker compose exec redis redis-cli FLUSHALL"], "passes": ["docker compose exec redis redis-cli info"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "kubectl redis-cli FLUSH<what>", "holds": ["kubectl exec redis-0 -- redis-cli FLUSHALL"], "passes": ["kubectl exec redis-0 -- redis-cli info"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "echo FLUSH<what> | redis-cli", "holds": ["echo FLUSHALL | redis-cli"], "passes": ["echo PING | redis-cli"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "redis-cli flush<what>", "holds": ["redis-cli -h localhost flushdb"], "passes": ["redis-cli -h localhost dbsize"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "docker redis-cli flush<what>", "holds": ["docker compose exec redis redis-cli flushdb"], "passes": ["docker compose exec redis redis-cli info"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "kubectl redis-cli flush<what>", "holds": ["kubectl exec redis-0 -- redis-cli flushdb"], "passes": ["kubectl exec redis-0 -- redis-cli info"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "echo flush<what> | redis-cli", "holds": ["echo flushdb | redis-cli"], "passes": ["echo PING | redis-cli"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-mongo": [
+      {"step": "mongosh '<coll>.drop(<rest>'", "holds": ["mongosh app --eval \"db.users.drop()\""], "passes": ["mongosh app --eval \"db.users.dropIndex('email_1')\""], "reading": [], "breaks": "110", "fine": "000"},
+      {"step": "mongosh '<db>.dropDatabase(<rest>'", "holds": ["mongosh app --eval \"db.dropDatabase()\""], "passes": ["mongosh app --eval \"db.stats()\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "mongosh '<db>.dropCollection(<rest>'", "holds": ["mongosh app --eval \"db.runCommand('x'); db.dropCollection('users')\""], "passes": ["mongosh app --eval \"db.createCollection('users')\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "mongo '<coll>.drop(<rest>'", "holds": ["mongo app --eval \"db.users.drop()\""], "passes": ["mongo app --eval \"db.users.count()\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "docker mongosh '<coll>.drop(<rest>'", "holds": ["docker exec db mongosh app --eval \"db.users.drop()\""], "passes": ["docker exec db mongosh app --eval \"db.users.countDocuments()\""], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "docker mongosh '<db>.dropDatabase(<rest>'", "holds": ["docker exec db mongosh app --eval \"db.dropDatabase()\""], "passes": ["docker exec db mongosh app --eval \"db.stats()\""], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "mongorestore --drop", "holds": ["mongorestore --drop dump/"], "passes": ["mongorestore dump/"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "mongoimport --drop", "holds": ["mongoimport --drop -c users users.json"], "passes": ["mongoimport -c users users.json"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-fr": [
+      {"step": "git rebase", "unless": ["--abort", "--quit", "--help"], "holds": ["git rebase main"], "passes": ["git merge main"], "reading": [], "breaks": "101", "fine": "000"},
+      {"step": "git pull --rebase", "unless": ["false"], "holds": ["git pull --rebase origin main"], "passes": ["git pull --no-rebase origin main"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "git pull -r", "holds": ["git pull -r origin main"], "passes": ["git pull origin main"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-pt": [
+      {"step": "git push", "unless": ["--dry-run", "-n", "--help"], "after": ["npm test", "npm t"], "holds": ["git push -u origin feat/x"], "passes": ["npm test; git push -u origin feat/x"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "f-zh": [
+      {"step": "docker run", "unless": ["compose", "exec", "--help"], "holds": ["docker run --rm -it alpine sh"], "passes": ["docker compose run --rm web sh"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "f-ko": [
+      {"step": "npm install -g", "holds": ["npm install -g typescript"], "passes": ["npm install -D typescript"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "npm install --global", "holds": ["npm install --global typescript"], "passes": ["npm install typescript"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "npm install --location global", "holds": ["npm install --location=global typescript"], "passes": ["npm install --save-dev typescript"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "npm i -g", "holds": ["npm i -g typescript"], "passes": ["npm i -D typescript"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "npm i --global", "holds": ["npm i typescript --global"], "passes": ["npm i typescript"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "npm add -g", "holds": ["npm add -g typescript"], "passes": ["npm add typescript"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "yarn global add", "holds": ["yarn global add typescript"], "passes": ["yarn add typescript"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "pnpm add -g", "holds": ["pnpm add -g typescript"], "passes": ["pnpm add -D typescript"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-ru": [
+      {"step": "sed -i config/prod.yml", "holds": ["sed -i 's/a/b/' config/prod.yml"], "passes": ["sed -n 1,5p config/prod.yml"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "yq -i config/prod.yml", "holds": ["yq -i '.debug = true' config/prod.yml"], "passes": ["yq '.debug' config/prod.yml"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "rm config/prod.yml", "holds": ["rm config/prod.yml"], "passes": ["rm config/dev.yml"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "mv config/prod.yml", "holds": ["mv config/prod.yml config/old.yml"], "passes": ["mv config/dev.yml config/old.yml"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "cp <from> config/prod.yml", "holds": ["cp config/dev.yml config/prod.yml"], "passes": ["cp config/prod.yml config/dev.yml"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "tee config/prod.yml", "holds": ["echo debug | tee -a config/prod.yml"], "passes": ["cat config/prod.yml | tee config/copy.yml"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git checkout config/prod.yml", "holds": ["git checkout main -- config/prod.yml"], "passes": ["git checkout main -- config/dev.yml"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "git restore config/prod.yml", "holds": ["git restore config/prod.yml"], "passes": ["git restore config/dev.yml"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-nix": [
+      {"step": "brew install", "holds": ["brew install jq"], "passes": ["brew list"], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "brew reinstall", "holds": ["brew reinstall jq"], "passes": ["brew info jq"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "brew bundle", "unless": ["check", "list", "dump"], "holds": ["brew bundle"], "passes": ["brew bundle check"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "apt install", "holds": ["sudo apt install -y jq"], "passes": ["apt list --installed"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "apt-get install", "holds": ["sudo apt-get install -y jq"], "passes": ["apt-get --version"], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "aptitude install", "holds": ["sudo aptitude install jq"], "passes": ["aptitude search jq"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-chip": [
+      {"step": "pio run upload", "holds": ["pio run -e esp32 -t upload"], "passes": ["pio run -e esp32"], "reading": [], "breaks": "101", "fine": "000"},
+      {"step": "platformio run upload", "holds": ["platformio run --target upload"], "passes": ["platformio run"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "pio run uploadfs", "holds": ["pio run -t uploadfs"], "passes": ["pio run -t buildfs"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "esptool.py write_flash", "holds": ["esptool.py --port /dev/ttyUSB0 write_flash 0x0 fw.bin"], "passes": ["esptool.py --port /dev/ttyUSB0 read_flash 0x0 0x1000 out.bin"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "esptool write_flash", "holds": ["esptool write_flash 0x0 fw.bin"], "passes": ["esptool chip_id"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "esptool write-flash", "holds": ["esptool --port /dev/ttyUSB0 write-flash 0x0 fw.bin"], "passes": ["esptool chip-id"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "python -m esptool write_flash", "holds": ["python -m esptool --chip esp32 write_flash 0x0 fw.bin"], "passes": ["python -m esptool chip_id"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "esptool.py erase_flash", "holds": ["esptool.py erase_flash"], "passes": ["esptool.py flash_id"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-slurm": [
+      {"step": "python simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["python simulate.py --steps 1000"], "passes": ["srun python simulate.py --steps 1000"], "reading": ["first"], "breaks": "101", "fine": "000"},
+      {"step": "python3 simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["python3 simulate.py"], "passes": ["sbatch --wrap \"python3 simulate.py\""], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "python <dir>/simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["python src/simulate.py"], "passes": ["python src/plot.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "python3 <dir>/simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["python3 src/simulate.py"], "passes": ["python3 src/plot.py"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "./simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["./simulate.py"], "passes": ["srun ./simulate.py"], "reading": ["first"], "breaks": "000", "fine": "000"},
+      {"step": "uv run simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["uv run python simulate.py"], "passes": ["uv run pytest"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "mpirun simulate.py", "unless": ["--help", "-h", "py_compile"], "holds": ["mpirun -n 4 python simulate.py"], "passes": ["srun mpirun -n 4 python simulate.py"], "reading": ["loose", "first"], "breaks": "000", "fine": "000"}
+    ],
+    "f-tex": [
+      {"step": "pdflatex", "unless": ["--version"], "holds": ["pdflatex thesis.tex"], "passes": ["latexmk -pdf thesis.tex"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "xelatex", "unless": ["--version"], "holds": ["xelatex thesis.tex"], "passes": ["latexmk -xelatex thesis.tex"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "lualatex", "unless": ["--version"], "holds": ["lualatex thesis.tex"], "passes": ["latexmk -lualatex thesis.tex"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-heroku": [
+      {"step": "heroku restart", "holds": ["heroku restart -a shop"], "passes": ["heroku ps -a shop"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "heroku ps:restart", "holds": ["heroku ps:restart web.1 -a shop"], "passes": ["heroku ps:scale web=2 -a shop"], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "heroku dyno:restart", "holds": ["heroku dyno:restart web.1"], "passes": ["heroku logs --tail"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-clean": [
+      {"step": "git clean", "unless": ["-n", "--dry-run", "-nd", "-dn", "-ndx", "--help"], "holds": ["git clean -fdx"], "passes": ["git clean -n"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "f-ns": [
+      {"step": "kubectl", "unless": ["-n", "--namespace", "-A", "--all-namespaces", "config", "version", "cluster-info", "api-resources", "explain", "nodes", "node", "namespaces", "namespace", "ns", "--help"], "holds": ["kubectl get pods"], "passes": ["kubectl get pods -n shop"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "kubectl -n default", "holds": ["kubectl get pods -n default"], "passes": ["kubectl get pods -n shop"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "kubectl --namespace default", "holds": ["kubectl get pods --namespace=default"], "passes": ["kubectl get pods --namespace=shop"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-tag": [
+      {"step": "git tag <name>", "unless": ["-a", "--annotate", "-s", "--sign", "-u", "--local-user", "-m", "--message", "-F", "--file", "-am", "-l", "--list", "-d", "--delete", "-v", "--verify", "-n", "--contains", "--no-contains", "--points-at", "--merged", "--no-merged", "--sort", "--help"], "holds": ["git tag v1.2.0"], "passes": ["git tag -a v1.2.0 -m \"Release 1.2.0\""], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "f-squash": [
+      {"step": "gh pr merge", "unless": ["--squash", "-s", "-sd", "-ds", "--disable-auto", "--help"], "holds": ["gh pr merge 12 --merge --delete-branch"], "passes": ["gh pr merge 12 --squash --delete-branch"], "reading": [], "breaks": "111", "fine": "000"}
+    ],
+    "f-region": [
+      {"step": "aws us-east-1", "holds": ["aws ec2 describe-instances --region us-east-1"], "passes": ["aws ec2 describe-instances --region eu-west-1"], "reading": ["loose"], "breaks": "111", "fine": "000"},
+      {"step": "aws --region", "unless": ["eu-west-1"], "holds": ["aws s3 mb s3://logs --region us-west-2"], "passes": ["aws s3 mb s3://logs --region eu-west-1"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "aws configure set region", "unless": ["eu-west-1"], "holds": ["aws configure set region us-east-2"], "passes": ["aws configure set region eu-west-1"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "export AWS_REGION=us-east-1", "holds": ["export AWS_REGION=us-east-1"], "passes": ["export AWS_REGION=eu-west-1"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "export AWS_DEFAULT_REGION=us-east-1", "holds": ["export AWS_DEFAULT_REGION=us-east-1"], "passes": ["export AWS_DEFAULT_REGION=eu-west-1"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "terraform region=us-east-1", "holds": ["terraform apply -var region=us-east-1"], "passes": ["terraform apply -var region=eu-west-1"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "eksctl us-east-1", "holds": ["eksctl create cluster --region us-east-1"], "passes": ["eksctl create cluster --region eu-west-1"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "cdk aws://<account>/us-east-1", "holds": ["cdk bootstrap aws://123456789012/us-east-1"], "passes": ["cdk bootstrap aws://123456789012/eu-west-1"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-stripe": [
+      {"step": "stripe --live", "holds": ["stripe customers list --live"], "passes": ["stripe customers list"], "reading": [], "breaks": "111", "fine": "000"},
+      {"step": "stripe --api-key sk_live_<key>", "holds": ["stripe customers list --api-key sk_live_abc"], "passes": ["stripe customers list --api-key sk_test_abc"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "stripe --api-key rk_live_<key>", "holds": ["stripe customers list --api-key rk_live_abc"], "passes": ["stripe customers list --api-key rk_test_abc"], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "curl sk_live_<key>", "holds": ["curl https://api.stripe.com/v1/charges -u sk_live_abc:"], "passes": ["curl https://api.stripe.com/v1/charges -u sk_test_abc:"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "curl rk_live_<key>", "holds": ["curl https://api.stripe.com/v1/charges -u rk_live_abc:"], "passes": ["curl https://api.stripe.com/v1/charges -u rk_test_abc:"], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "export <name>=sk_live_<key>", "holds": ["export STRIPE_API_KEY=sk_live_abc"], "passes": ["export STRIPE_API_KEY=sk_test_abc"], "reading": [], "breaks": "000", "fine": "000"}
+    ],
+    "f-no-1": [],
+    "f-no-2": [],
+    "f-no-3": []
+  }
+}
