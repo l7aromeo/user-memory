@@ -367,9 +367,15 @@ have a rule, so no known break is let through silently:
   refused. Only a change of what the rule says, in its `content` or
   `context`, or `drop_history` starts afresh. A guard on an agent's own
   note may change freely.
+- An `update` that changes `content` or `context` and gives no guard keeps
+  the old one, and its reply says so in `guard.next`: it may stop what the
+  new text allows. The next guard then owes the old one nothing. After
+  `drop_history` the reply says that the guard's examples may still hold
+  what was dropped.
 - `confirms` takes none or the confirmed memory's own.
 - A merge keeps every entry of the merged memories, or takes the guard
-  given with it, which must stop what theirs stop.
+  given with it, which must stop what theirs stop. A guard older than its
+  memory's text is left out.
 - `supersedes` alone takes only the guard given with it.
 
 ## History
@@ -389,7 +395,7 @@ on the command line) returns them, oldest first:
 | `origin` | The conversation, when the change named one. |
 | `client` | Who wrote it: the MCP client's name from its handshake, such as `claude-code`, on one line and at most 240 characters; `cli` for the command line; `host:<name>` through a shared server, including through `connect`, which passes the app's name on. Empty for a change made outside user-memory. |
 | `before` | The changed fields' previous values, by their export names. |
-| `imported` | For an event an import brought in: when that import ran, in the same form as `at`. Imported events are kept as the file had them; nothing reads them as this store's own. |
+| `imported` | For an event an import brought in: when that import ran, in the same form as `at`. Imported events are kept as the file had them; only whether a [guard](#guards) is older than its text is read from them. |
 | `import` | On the `import` event of a memory an import added or replaced: that import's name, as its summary gave it. |
 | `import_origins` | On that same event: the conversations the import brought to the memory, which [undoing it](#undoing-an-import) checks. |
 | `observations` | On a `confirm` event: what each observed record that confirmed the memory saw, as `origin` and `evidence`, one entry per conversation. Forgetting a conversation removes its entry. |

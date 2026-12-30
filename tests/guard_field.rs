@@ -495,7 +495,7 @@ fn a_known_break_is_never_let_through() {
     }));
     assert_eq!(out["updated"], true, "{out}");
     assert_eq!(s.guard(id), Some(other.clone()));
-    // A change of the words alone keeps the guard.
+    // A change of what doesn't say the rule keeps the guard.
     let out = serve.call(
         "update",
         json!({
@@ -503,7 +503,130 @@ fn a_known_break_is_never_let_through() {
         }),
     );
     assert_eq!(out["updated"], true, "{out}");
+    assert_eq!(out.get("guard"), None, "it still fits: {out}");
     assert_eq!(s.guard(id), Some(other));
+    serve.close();
+}
+
+/// A rule turned around by the user keeps the guard of its old text, which
+/// now stops what is allowed. The reply says so, and the guard that takes
+/// its place owes the old one nothing. The new one then binds as any does.
+#[test]
+fn a_guard_older_than_its_text_is_named_and_gives_way() {
+    for change in [
+        json!({"content": "Delete a customer in the CRM; never archive one."}),
+        json!({"context": "In the training CRM only"}),
+    ] {
+        let s = Store::new();
+        let mut serve = s.serve();
+        let known = guard_on("crm delete", &["crm delete 41"]);
+        let id = serve.call("record", crm_rule(Some(known.clone())))["id"].clone();
+        let mut call = json!({"memory_id": id, "user_confirmed": true});
+        let fields = change.as_object().unwrap().clone();
+        call.as_object_mut().unwrap().extend(fields);
+        let out = serve.call("update", call);
+        assert_eq!(out["updated"], true, "{change}: {out}");
+        assert_eq!(out["guard"]["kept"], true, "{out}");
+        assert_eq!(out["guard"]["entries"], 1, "{out}");
+        let next = out["guard"]["next"].as_str().unwrap();
+        assert!(
+            next.contains("call update with memory_id and guard alone"),
+            "{out}"
+        );
+        assert_eq!(s.guard(id.as_str().unwrap()), Some(known.clone()));
+        // Another change in between leaves it the older one.
+        serve.call(
+            "update",
+            json!({"memory_id": id, "reason": "Their invoices", "user_confirmed": true}),
+        );
+
+        let archive = guard_on("crm archive", &["crm archive 41"]);
+        let out = serve.call("update", json!({"memory_id": id, "guard": archive}));
+        assert_eq!(out["updated"], true, "{change}: {out}");
+        assert_eq!(out["guard"].get("also_holds"), None, "{out}");
+        let out = serve.call("update", json!({"memory_id": id, "guard": known}));
+        assert_eq!(out["updated"], false, "{out}");
+        serve.close();
+    }
+}
+
+/// A guard is as old in the store it is restored to, and another store's
+/// history of the memory says nothing of a guard given since.
+#[test]
+fn an_import_keeps_how_old_a_guard_is() {
+    let s = Store::new();
+    let known = guard_on("crm delete", &["crm delete 41"]);
+    let archive = guard_on("crm archive", &["crm archive 41"]);
+    let id = s.value(&[
+        "record",
+        "--type",
+        "constraint",
+        "--category",
+        "crm",
+        "--scope",
+        "global",
+        "--title",
+        "No deletes",
+        "--content",
+        "Never delete a customer.",
+        "--guard",
+        &known.to_string(),
+    ])["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    s.value(&[
+        "update",
+        &id,
+        "--content",
+        "Delete a customer; never archive one.",
+    ]);
+    let older = s.export();
+
+    let restored = Store::new();
+    restored.import("older.json", &older);
+    let out = restored.value(&["update", &id, "--guard", &archive.to_string()]);
+    assert_eq!(out["updated"], true, "{out}");
+
+    // Its events come after the guard's own, and are older.
+    let newer = Store::new();
+    let mut plain = older.clone();
+    plain.as_object_mut().unwrap().remove("history");
+    newer.import("plain.json", &with_guard(&plain, &id, None));
+    newer.value(&["update", &id, "--guard", &archive.to_string()]);
+    let mut before = with_guard(&older, &id, Some(&archive));
+    for event in before["history"].as_array_mut().unwrap() {
+        event["at"] = json!("2026-01-01 00:00:00");
+        event["last_at"] = json!("2026-01-01 00:00:00");
+    }
+    newer.import("history.json", &before);
+    let out = newer.run(&["update", &id, "--guard", &known.to_string()]);
+    let out = String::from_utf8(out.stdout).unwrap();
+    assert!(out.contains("is known to break this rule"), "{out}");
+}
+
+/// A history dropped to be rid of something leaves the guard's examples,
+/// and only the reply says so.
+#[test]
+fn a_dropped_history_names_the_guard_it_leaves() {
+    let s = Store::new();
+    let mut serve = s.serve();
+    let known = guard_on("crm delete", &["crm delete 41"]);
+    let id = serve.call("record", crm_rule(Some(known)))["id"].clone();
+    let call = json!({"memory_id": id, "drop_history": true, "user_confirmed": true});
+    let out = serve.call("update", call.clone());
+    let next = out["guard"]["next"].as_str().unwrap();
+    assert!(next.contains("may hold what you dropped"), "{out}");
+    assert!(
+        next.contains("memory_id, drop_history, user_confirmed"),
+        "{out}"
+    );
+    // The call it names works.
+    let mut call = call;
+    call["guard"] = guard_on("crm delete", &["crm delete 7"]);
+    let out = serve.call("update", call.clone());
+    assert_eq!(out["updated"], true, "{out}");
+    assert_eq!(s.guard(id.as_str().unwrap()), Some(call["guard"].clone()));
     serve.close();
 }
 
@@ -594,6 +717,24 @@ fn a_merge_keeps_the_guards_of_what_it_merges() {
         "{out}"
     );
     assert_eq!(s.read(ids[0].as_str().unwrap())["status"], "confirmed");
+
+    // One whose text the user has changed since is left out.
+    let archived = serve.call(
+        "record",
+        json!({
+            "memory_type": "constraint", "category": "crm", "scope": "global",
+            "title": "Never archive a customer", "content": "Never archive a customer.",
+            "source": "explicit", "user_confirmed": true, "distinct_from": ids,
+            "guard": guard_on("crm archive", &["crm archive 41"])
+        }),
+    )["id"]
+        .clone();
+    let out = serve.call(
+        "update",
+        json!({"memory_id": archived, "content": "Archive a customer, never delete one.", "user_confirmed": true}),
+    );
+    assert_eq!(out["updated"], true, "{out}");
+    merge["supersedes"].as_array_mut().unwrap().push(archived);
 
     let out = serve.call("record", merge);
     assert_eq!(out["stored"], true, "{out}");

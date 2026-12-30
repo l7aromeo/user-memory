@@ -574,6 +574,14 @@ const GUARD_DIFFERS: &str = "guard differs from the confirmed memory's; give non
 /// What to do about a guard that a record did not keep, its memory stored.
 const GUARD_NEXT: &str = "The memory is stored without it. Correct it and call update with memory_id and guard alone; [] when no step can show this rule broken";
 
+/// What to do about a guard that an update of what the memory says left as
+/// it was.
+const GUARD_IS_OLDER: &str = "The guard is the old one, written for what the memory said before. If it doesn't fit the new text, call update with memory_id and guard alone; [] when no step can show this rule broken";
+
+/// The same for an update that dropped the history: an example is a real
+/// step, and may hold what had to go.
+const GUARD_MAY_HOLD: &str = "The guard is unchanged, and its examples may hold what you dropped. If so, call update with memory_id, drop_history, user_confirmed and a guard without it";
+
 /// What to do about a merge whose guards don't become one.
 const MERGE_GUARD: &str =
     "Give one guard for the merged rule in this call, which stops every step theirs name in holds";
@@ -581,21 +589,15 @@ const MERGE_GUARD: &str =
 /// What an update that a known break refuses may still do.
 const KNOWN_BREAKS: &str = "Stop it too. If the user said that the rule allows it, change what the rule says in the same call, with user_confirmed";
 
-/// The guard of memory `old` once `given` replaces it. While the user's
-/// rule says what it said, the steps known to break it stay stopped: a hold
-/// must not be got rid of by writing a guard that no longer sees the break.
-/// A guard on an agent's own note is the agent's.
-fn guard_after(
-    old: &Memory,
-    given: &[Entry],
-    says_the_same: bool,
-) -> Result<kept_guard::Checked, Vec<String>> {
-    let known = if says_the_same && old.source == "explicit" {
-        kept_guard::breaks(old.guard.as_deref())
-    } else {
-        Vec::new()
-    };
-    kept_guard::check(given, &known)
+/// The steps every later guard of memory `old` must stop. While the user's
+/// rule says what it said when its guard was given, those are the ones
+/// known to break it: a hold must not be got rid of by writing a guard that
+/// no longer sees the break. A guard on an agent's own note is the agent's.
+fn known_breaks(conn: &Connection, old: &Memory) -> Result<Vec<String>> {
+    if old.source != "explicit" || history::guard_is_older(conn, old.id)? {
+        return Ok(Vec::new());
+    }
+    Ok(kept_guard::breaks(old.guard.as_deref()))
 }
 
 /// Why an update does not keep the guard it gives, with every fault.
@@ -819,7 +821,13 @@ pub fn record_with(
     if input.merge {
         let mut guards = Vec::new();
         for target in uuids(&input.supersedes) {
-            guards.push(get(&tx, target)?.and_then(|old| old.guard));
+            // One written for an older text says nothing of the merged rule.
+            let older = history::guard_is_older(&tx, target)?;
+            guards.push(
+                get(&tx, target)?
+                    .filter(|_| !older)
+                    .and_then(|old| old.guard),
+            );
         }
         let joined = kept_guard::merged(&guards);
         let checked = match &input.guard {
@@ -868,7 +876,8 @@ pub fn record_with(
             before.extend(Seen::now(&tx, id)?);
             // Recorded again with the guard its first reply asked for.
             if let Some(given) = input.guard.take() {
-                match guard_after(&listed(&tx, id)?, &given, true) {
+                let known = known_breaks(&tx, &listed(&tx, id)?)?;
+                match kept_guard::check(&given, &known) {
                     Ok(checked) => {
                         set_guard(&tx, id, &checked.guard)?;
                         guard = Some(checked);
@@ -1183,7 +1192,7 @@ pub fn update_with(
         // The agent's reading of the rule, not the user's word: the memory
         // keeps its text, conversations, status and source.
         let given = input.guard.as_deref().unwrap_or_default();
-        let checked = match guard_after(&old, given, true) {
+        let checked = match kept_guard::check(given, &known_breaks(&tx, &old)?) {
             Ok(checked) => checked,
             Err(faults) => return unchanged(&guard_refusal(given, &faults)),
         };
@@ -1331,10 +1340,17 @@ pub fn update_with(
     let says_the_same =
         next.content == was.content && next.context == was.context && !input.drop_history;
     let guard = match &input.guard {
-        Some(given) => match guard_after(&was, given, says_the_same) {
-            Ok(checked) => Some(checked),
-            Err(faults) => return unchanged(&guard_refusal(given, &faults)),
-        },
+        Some(given) => {
+            let known = if says_the_same {
+                known_breaks(&tx, &was)?
+            } else {
+                Vec::new()
+            };
+            match kept_guard::check(given, &known) {
+                Ok(checked) => Some(checked),
+                Err(faults) => return unchanged(&guard_refusal(given, &faults)),
+            }
+        }
         None => None,
     };
     if input.replace_origins && next.origin.is_empty() {
@@ -1383,6 +1399,13 @@ pub fn update_with(
     }
     if let Some(guard) = &guard {
         result["guard"] = guard.echo();
+    } else if let Some(old) = was.guard.filter(|_| !says_the_same) {
+        let next = if input.drop_history {
+            GUARD_MAY_HOLD
+        } else {
+            GUARD_IS_OLDER
+        };
+        result["guard"] = json!({"kept":true,"entries":old.len(),"next":next});
     }
     left.note(&mut result);
     Ok(result.into())
