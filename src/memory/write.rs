@@ -8,7 +8,7 @@ use super::{
     history,
     ids::{MemoryRef, full_id, resolve_all, uuids},
     project_key,
-    question::{self, Consent, Outcome, Seen},
+    question::{self, Consent, Outcome, Question, Seen},
     read::RULE_TYPES,
     schema::{LIVE, connect, get, write},
     selection::refuse_local_paths,
@@ -957,7 +957,7 @@ pub fn update_with(
 ) -> Result<Outcome> {
     input.take_flags();
     if input.ended.is_some() {
-        return end_condition(db, input).map(Outcome::Reply);
+        return end_condition(db, input, zone, consent);
     }
     if let Some(Some(until)) = &mut input.until
         && let Err(reason) = until.resolve_day(zone)
@@ -1255,8 +1255,8 @@ fn with_here(echo: String, here: Option<&str>) -> String {
 }
 
 /// marker and stale the inferences that cite the memory.
-fn end_condition(db: &Path, input: Update) -> Result<Value> {
-    let refused = |reason: &str| Ok(json!({"updated":false,"reason":reason}));
+fn end_condition(db: &Path, input: Update, zone: Zone, consent: Consent<'_>) -> Result<Outcome> {
+    let refused = unchanged::<Outcome>;
     let others = input.memory_type.is_some()
         || input.category.is_some()
         || input.title.is_some()
@@ -1315,7 +1315,14 @@ fn end_condition(db: &Path, input: Update) -> Result<Value> {
     if !is_live(&tx, memory_id)? {
         return refused(ENDED_NOT_LIVE);
     }
-    if super::read::standing_rule(&memory) && !input.user_confirmed {
+    if consent.asks() {
+        if let Some(rule) = Seen::now(&tx, memory_id)?
+            && let Some(question) = question::of_end(&rule, &evidence, zone)
+            && !consent.covers(&question)
+        {
+            return Ok(Outcome::Ask(question));
+        }
+    } else if super::read::standing_rule(&memory) && !input.user_confirmed {
         return refused(RULE_ENDS_WITH_YES);
     }
     tx.note(Some("update"), Some(memory_id), &origin)?;
@@ -1324,7 +1331,7 @@ fn end_condition(db: &Path, input: Update) -> Result<Value> {
         params![memory_id.to_string(), evidence, origin],
     )?;
     tx.commit()?;
-    Ok(json!({"updated":true,"id":memory_id,"ended":true}))
+    Ok(json!({"updated":true,"id":memory_id,"ended":true}).into())
 }
 
 fn mark_distinct(db: &Path, mut input: Update) -> Result<Value> {
@@ -1372,31 +1379,99 @@ fn mark_distinct(db: &Path, mut input: Update) -> Result<Value> {
     Ok(json!({"updated":false,"distinct_marked":marked,"id":memory_id}))
 }
 
+/// Said to a forget without the flag that no question stands in for.
+const FORGET_NEEDS_REQUEST: &str =
+    "Forgetting needs the user's request: pass user_confirmed when the user asked to forget it.";
+
 pub fn forget(db: &Path, input: Forget) -> Result<Value> {
-    if !input.user_confirmed {
-        return Ok(
-            json!({"deleted":false,"reason":"Forgetting needs the user's request: pass user_confirmed when the user asked to forget it."}),
-        );
+    forget_with(db, input, Zone::Local, Consent::Flag)?.reply()
+}
+
+/// [`forget`], for a caller that can ask the user, as [`record_with`] is:
+/// one that deletes a rule in force, or undoes an import that brought
+/// rules, needs `consent`.
+pub fn forget_with(db: &Path, input: Forget, zone: Zone, consent: Consent<'_>) -> Result<Outcome> {
+    let unconfirmed = !input.user_confirmed;
+    if unconfirmed && !consent.asks() {
+        return Ok(json!({"deleted":false,"reason":FORGET_NEEDS_REQUEST}).into());
     }
-    let origin = input.origin.map(|origin| clean(&origin, usize::MAX));
-    let import = input.import.filter(|import| !import.trim().is_empty());
+    let input = Forget {
+        origin: input.origin.map(|origin| clean(&origin, usize::MAX)),
+        import: input.import.filter(|import| !import.trim().is_empty()),
+        ..input
+    };
     let conn = connect(db)?;
     let tx = write(&conn)?;
-    let active = ids_where(&tx, ACTIVE)?;
-    let orphaned = ids_where(&tx, ORPHANED)?;
+    if consent.asks() {
+        match forget_question(&tx, db, &input, zone)? {
+            Some(question) if !consent.covers(&question) => return Ok(Outcome::Ask(question)),
+            None if unconfirmed => {
+                return Ok(json!({"deleted":false,"reason":FORGET_NEEDS_REQUEST}).into());
+            }
+            _ => {}
+        }
+    }
+    let mut result = match delete(&tx, db, &input, true)? {
+        Ok(result) => result,
+        Err(refusal) => return Ok(refusal.into()),
+    };
+    tx.commit_removing(Removing::Forget)?.note(&mut result);
+    Ok(result.into())
+}
+
+/// The question `input` needs, from deleting what it names and putting it
+/// back, all in the write turn `tx`. No copy is made for it: a no would
+/// leave the file behind.
+fn forget_question(
+    tx: &Connection,
+    db: &Path,
+    input: &Forget,
+    zone: Zone,
+) -> Result<Option<Question>> {
+    let before = question::rules(tx)?;
+    let held = super::migrate::memory_rows(tx)?;
+    tx.execute_batch("SAVEPOINT trial")?;
+    let deleted = delete(tx, db, input, false)?;
+    let after = question::rules(tx)?;
+    let count = usize::try_from(held - super::migrate::memory_rows(tx)?)?;
+    tx.execute_batch("ROLLBACK TO trial; RELEASE trial")?;
+    if deleted.is_err() {
+        return Ok(None);
+    }
+    if let Some(import) = &input.import {
+        let what = format!("Undo the import {}", import.trim());
+        return Ok(question::of_import(&what, &before, &after));
+    }
+    Ok(question::of_forget(&before, &after, count, zone))
+}
+
+/// Deletes what `input` names in the write turn `tx`, and says what else
+/// that did; the inner error is the reply that nothing was deleted.
+/// `copies` makes the store's copy before a forget of several memories.
+fn delete(
+    tx: &Connection,
+    db: &Path,
+    input: &Forget,
+    copies: bool,
+) -> Result<std::result::Result<Value, Value>> {
+    let active = ids_where(tx, ACTIVE)?;
+    let orphaned = ids_where(tx, ORPHANED)?;
     // A forget that deletes memories copies the store first, in this write
     // turn, so the copy holds exactly what it deletes.
     let copy = || -> Result<String> {
-        let memories = super::migrate::memory_rows(&tx)?;
+        if !copies {
+            return Ok(String::new());
+        }
+        let memories = super::migrate::memory_rows(tx)?;
         super::backups::before_forget(db, memories)
             .map_err(|err| anyhow::anyhow!("{COPY_FAILED}{}", copy_cause(&err)))
     };
-    let mut result = match (input.memory_id, origin, import) {
-        (None, None, Some(import)) => super::undo::forget_import(&tx, &import, copy)?,
+    let mut result = match (&input.memory_id, &input.origin, &input.import) {
+        (None, None, Some(import)) => super::undo::forget_import(tx, import, copy)?,
         (Some(named), None, None) => {
-            let id = match full_id(&tx, &named)? {
+            let id = match full_id(tx, named)? {
                 Ok(id) => id,
-                Err(reason) => return Ok(json!({"deleted":false,"reason":reason})),
+                Err(reason) => return Ok(Err(json!({"deleted":false,"reason":reason}))),
             };
             let count = tx.execute("DELETE FROM memories WHERE id=?1", [id.to_string()])?;
             json!({"deleted":count>0,"id":id})
@@ -1404,7 +1479,7 @@ pub fn forget(db: &Path, input: Forget) -> Result<Value> {
         (None, Some(origin), None) if !origin.is_empty() => {
             let deleting: i64 = tx.query_row(
                 "SELECT COUNT(DISTINCT memory_id) FROM memory_origins o WHERE origin=?1 AND NOT EXISTS (SELECT 1 FROM memory_origins p WHERE p.memory_id=o.memory_id AND p.origin<>?1)",
-                [&origin],
+                [origin],
                 |r| r.get(0),
             )?;
             let backup = if deleting > 0 { Some(copy()?) } else { None };
@@ -1412,7 +1487,7 @@ pub fn forget(db: &Path, input: Forget) -> Result<Value> {
             // a memory is deleted only when no other conversation stated it.
             let touched = tx
                 .prepare("DELETE FROM memory_origins WHERE origin=?1 RETURNING memory_id")?
-                .query_map([&origin], |r| r.get::<_, String>(0))?
+                .query_map([origin], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<BTreeSet<_>>>()?;
             let (mut ids, mut kept) = (BTreeSet::new(), BTreeSet::new());
             for id in touched {
@@ -1427,11 +1502,11 @@ pub fn forget(db: &Path, input: Forget) -> Result<Value> {
                 }
             }
             // So does its name in the history of the memories kept.
-            history::drop_origin(&tx, &origin)?;
+            history::drop_origin(tx, origin)?;
             // The conversation's links go with it.
             let unlinked = tx.execute(
                 "DELETE FROM conversation_projects WHERE origin=?1",
-                [&origin],
+                [origin],
             )?;
             let mut result = json!({"deleted":!ids.is_empty(),"count":ids.len(),"ids":ids,"kept":kept,"unlinked":unlinked});
             if let Some(backup) = backup {
@@ -1440,18 +1515,18 @@ pub fn forget(db: &Path, input: Forget) -> Result<Value> {
             result
         }
         _ => {
-            return Ok(
+            return Ok(Err(
                 json!({"deleted":false,"reason":"Give exactly one of memory_id, a non-empty origin or a non-empty import"}),
-            );
+            ));
         }
     };
     // What the deletion did beyond itself, for the user to hear now rather
     // than at the next review: patterns that lost a support, and memories
     // whose replacement is gone, which update can make active again.
-    let stale = ids_where(&tx, "status='stale'")?;
+    let stale = ids_where(tx, "status='stale'")?;
     result["staled"] = json!(active.intersection(&stale).collect::<Vec<_>>());
     result["left_superseded"] = json!(
-        ids_where(&tx, ORPHANED)?
+        ids_where(tx, ORPHANED)?
             .difference(&orphaned)
             .collect::<Vec<_>>()
     );
@@ -1468,8 +1543,7 @@ pub fn forget(db: &Path, input: Forget) -> Result<Value> {
     if !next.is_empty() {
         result["next"] = json!(next.join("\n"));
     }
-    tx.commit_removing(Removing::Forget)?.note(&mut result);
-    Ok(result)
+    Ok(Ok(result))
 }
 
 /// Why a forget that would delete memories deleted none, and what to do: the

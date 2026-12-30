@@ -460,7 +460,7 @@ const PATHS: &[(&str, Case)] = &[
     ("write::update_with", update),
     ("write::mark_distinct", mark_distinct),
     ("write::end_condition", end_condition),
-    ("write::forget", forget),
+    ("write::forget_with", forget),
     ("review::keep", keep),
     ("review::no_targets", no_targets),
     ("links::link", link),

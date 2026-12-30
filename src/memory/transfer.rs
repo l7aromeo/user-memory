@@ -28,6 +28,7 @@ use super::{
     Memory, Scope,
     applies_to::{self, AppliesTo},
     clean, history, ids,
+    question::{self, Consent, Outcome, RULES_LISTED},
     read::is_rule as standing,
     schema::{SCHEMA_VERSION, SELECT, connect, row, scratch, write},
     selection::{Filter, Subset, candidates, local_path},
@@ -78,10 +79,6 @@ const ORIGIN_LIMIT: usize = 240;
 /// and type back to undo the import: long enough for any real file name,
 /// short enough to stay on one line.
 const IMPORT_NAME_CHARS: usize = 80;
-/// Rules each list of an import's `rules` names, by id and title, before it
-/// counts the rest: twenty titles are a list the user reads before
-/// approving, about 1.5 KB, and the agent pays for them once.
-const RULES_LISTED: usize = 20;
 /// Hex characters of the file's SHA-256 in an import's name: 32 bits tell
 /// two versions of one file apart, and the time tells imports of the same.
 const IMPORT_HASH_CHARS: usize = 8;
@@ -967,12 +964,16 @@ pub fn import_document(
     import(
         db,
         File { name, document },
-        apply,
+        apply.then_some(Yes {
+            consent: Consent::Flag,
+            vouched: true,
+        }),
         on_conflict,
         titles,
         subset,
         Untitled::WithContent,
-    )
+    )?
+    .reply()
 }
 
 /// The standing rules an import of `rows` would add, and the stored ones
@@ -1102,15 +1103,25 @@ struct File<'a> {
     document: &'a str,
 }
 
+/// Whose word an import that applies goes by.
+#[derive(Clone, Copy)]
+struct Yes<'a> {
+    consent: Consent<'a>,
+    /// Whether the call says the user approved it: enough where the app
+    /// cannot ask, and for an import that leaves every rule as it was.
+    vouched: bool,
+}
+
+/// Imports `file` as `apply` allows, or previews it without.
 fn import(
     db: &Path,
     file: File<'_>,
-    apply: bool,
+    apply: Option<Yes<'_>>,
     on_conflict: OnConflict,
     titles: Option<&Titles>,
     subset: &Subset,
     listing: Untitled,
-) -> Result<Value> {
+) -> Result<Outcome> {
     let File { name, document } = file;
     let filter = subset.filter()?;
     if document.len() as u64 > MAX_BYTES {
@@ -1476,7 +1487,7 @@ fn import(
             "note".into(),
             json!("The filter selected no memories; nothing was imported"),
         );
-        return Ok(Value::Object(summary));
+        return Ok(Value::Object(summary).into());
     }
     if !titles_ignored.is_empty() {
         summary.insert(
@@ -1487,9 +1498,9 @@ fn import(
             }),
         );
     }
-    if !apply || blocked {
-        // A preview that apply would carry out: the agent shows it and
-        // waits, since the server cannot see whether the user said yes.
+    // A preview that apply would carry out: the agent shows it and waits,
+    // since the server cannot see whether the user said yes.
+    let preview = |mut summary: Map<String, Value>| {
         let writes = summary["added"]
             .as_object()
             .is_some_and(|counts| counts.values().any(|n| n.as_u64() != Some(0)))
@@ -1503,8 +1514,11 @@ fn import(
         if !blocked && writes {
             summary.insert("next".into(), json!(PREVIEWED));
         }
-        return Ok(Value::Object(summary));
-    }
+        Outcome::Reply(Value::Object(summary))
+    };
+    let Some(yes) = apply.filter(|_| !blocked) else {
+        return Ok(preview(summary));
+    };
 
     // Phase 3: write.
     let mut tx = write(&conn)?;
@@ -1515,6 +1529,11 @@ fn import(
         0
     };
     let before = statuses(&tx)?;
+    let asking = if yes.consent.asks() {
+        Some((question::rules(&tx)?, summary.clone()))
+    } else {
+        None
+    };
     for (entry, plan) in rows.iter().zip(&plans) {
         if matches!(plan, Plan::Conflict) && on_conflict == OnConflict::UseFile {
             replace(&tx, entry)?;
@@ -1606,6 +1625,14 @@ fn import(
         );
     }
     let staled = newly_stale(&tx, &before)?;
+    if let Some((rules, unapplied)) = asking {
+        let what = format!("Import {name}");
+        match question::of_import(&what, &rules, &question::rules(&tx)?) {
+            Some(question) if !yes.consent.covers(&question) => return Ok(Outcome::Ask(question)),
+            None if !yes.vouched => return Ok(preview(unapplied)),
+            _ => {}
+        }
+    }
     // Taking the file's side replaces memories' text, which must not stay
     // in the store's files, as for a correction.
     let replaced = on_conflict == OnConflict::UseFile
@@ -1627,7 +1654,7 @@ fn import(
         summary["next"] = json!(next);
     }
     left.note(&mut summary);
-    Ok(summary)
+    Ok(summary.into())
 }
 
 /// What is worth doing after the applied import `summary`, if anything:
@@ -1900,31 +1927,47 @@ pub fn export_named(db: &Path, input: &ExportMemories) -> Result<Value> {
 /// Previews, or with `apply` and `user_confirmed` applies, the import of
 /// `name` from the exports directory.
 pub fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
+    import_named_with(db, input, Consent::Flag)?.reply()
+}
+
+/// [`import_named`], for a caller that can ask the user: an import that
+/// adds, changes or ends rules needs `consent`, one question for them all.
+pub fn import_named_with(
+    db: &Path,
+    input: &ImportMemories,
+    consent: Consent<'_>,
+) -> Result<Outcome> {
     let name = checked_name(&input.name)?;
     let dir = exports(db, false)?;
     if fs::symlink_metadata(dir.join(name)).is_err() {
         bail!("{name}: no such export; {}", newest_exports(&dir));
     }
     let document = read_regular(&dir.join(name)).map_err(|err| anyhow!("{name}: {err}"))?;
-    let mut summary = import(
+    let outcome = import(
         db,
         File {
             name,
             document: &document,
         },
-        input.apply && input.user_confirmed,
+        (input.apply && (input.user_confirmed || consent.asks())).then_some(Yes {
+            consent,
+            vouched: input.user_confirmed,
+        }),
         input.on_conflict,
         input.titles.as_ref(),
         &input.subset,
         Untitled::IdsOnly,
     )?;
+    let Outcome::Reply(mut summary) = outcome else {
+        return Ok(outcome);
+    };
     // An apply without the user's yes runs as a preview; without this its
     // reply looks like one, and an agent that asked to apply can report the
     // import as done.
-    if input.apply && !input.user_confirmed {
+    if input.apply && !input.user_confirmed && summary["applied"] != true {
         summary["reason"] = json!(NOT_APPLIED);
     }
-    Ok(summary)
+    Ok(summary.into())
 }
 
 /// Where an export's file is, in words: a reply never names a path, so the
