@@ -202,48 +202,37 @@ impl<'a> Changes<'a> {
 }
 
 /// The question an import needs, or the undoing of one, as `what` names
-/// it: one for all the rules it adds, changes and ends, with their number.
-/// `None` when it leaves every rule as it was.
+/// it: one for all the rules it adds, changes and ends, with their number,
+/// or for a single rule that rule in full. `None` when it leaves every rule
+/// as it was.
 pub(super) fn of_import(
     what: &str,
     before: &BTreeMap<Uuid, Seen>,
     after: &BTreeMap<Uuid, Seen>,
+    zone: Zone,
 ) -> Option<Question> {
-    let Changes {
-        adds,
-        changes,
-        ends,
-    } = Changes::between(before, after);
-    let changed: Vec<&Seen> = changes.iter().map(|(_, now)| *now).collect();
-    let parts = [("adds", &adds), ("changes", &changed), ("ends", &ends)];
-    let parts: Vec<_> = parts
-        .iter()
-        .filter(|(_, rules)| !rules.is_empty())
-        .collect();
-    let counts: Vec<String> = parts
-        .iter()
-        .map(|(verb, rules)| {
-            let unit = if rules.len() == 1 { "rule" } else { "rules" };
-            format!("{verb} {} {unit}", rules.len())
-        })
-        .collect();
-    let counts = match counts.as_slice() {
-        [] => return None,
-        [only] => only.clone(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    let found = Changes::between(before, after);
+    let what = visible(what);
+    let lines = match (&*found.adds, &*found.changes, &*found.ends) {
+        ([], [], []) => return None,
+        ([rule], [], []) => in_full(&format!("{what}, which adds a rule"), &rule.memory, zone),
+        ([], [(was, now)], []) => {
+            let ask = format!("{what}, which changes your rule");
+            let mut lines = in_full(&ask, &now.memory, zone);
+            lines.extend(earlier(&was.memory, &now.memory, zone));
+            lines
+        }
+        ([], [], [rule]) => in_full(&format!("{what}, which ends your rule"), &rule.memory, zone),
+        _ => many(&what, &found),
     };
-    let mut lines = vec![format!("{}, which {counts}?", visible(what))];
-    for (verb, rules) in parts {
-        lines.push(format!("It {verb}:"));
-        lines.extend(listed(rules));
-    }
     // The titles are not the rules: the yes covers their full text, so a
     // file changed while the question is open asks again.
-    let seen = adds
+    let seen = found
+        .adds
         .iter()
-        .chain(&ends)
+        .chain(&found.ends)
         .copied()
-        .chain(changes.iter().flat_map(|(was, now)| [*was, *now]));
+        .chain(found.changes.iter().flat_map(|(was, now)| [*was, *now]));
     Some(Question::new(lines.join("\n"), seen))
 }
 
@@ -261,7 +250,8 @@ pub(super) fn of_forget(
         [one] => in_full("Forget your rule", &one.memory, zone),
         several => {
             let mut lines = vec![format!("Forget {} of your rules?", several.len())];
-            lines.extend(listed(several));
+            lines.extend(listed(several.iter().map(|seen| named(&seen.memory))));
+            lines.push(TITLES_ONLY.into());
             lines
         }
     };
@@ -331,15 +321,66 @@ fn in_full(ask: &str, rule: &Memory, zone: Zone) -> Vec<String> {
     lines
 }
 
-/// The titles of `rules`, each with where it holds, up to [`RULES_LISTED`].
-fn listed(rules: &[&Seen]) -> Vec<String> {
-    let mut lines: Vec<String> = rules
+/// Said below a list of rules: a title can be harmless where its text is
+/// not.
+const TITLES_ONLY: &str = "These are only their titles, not their full text.";
+
+/// What an import or its undo, `what`, does to several rules, by title.
+fn many(what: &str, found: &Changes<'_>) -> Vec<String> {
+    let adds = found.adds.iter().map(|seen| named(&seen.memory));
+    let ends = found.ends.iter().map(|seen| named(&seen.memory));
+    // One that moved, or has another title, says what it was: a rule for
+    // one project may now hold in every one.
+    let changes = found.changes.iter().map(|(was, now)| {
+        let (was, now) = (named(&was.memory), named(&now.memory));
+        if was == now {
+            now
+        } else {
+            format!("{now}, before: {was}")
+        }
+    });
+    let parts: Vec<(&str, usize, Vec<String>)> = [
+        ("adds", found.adds.len(), listed(adds)),
+        ("changes", found.changes.len(), listed(changes)),
+        ("ends", found.ends.len(), listed(ends)),
+    ]
+    .into_iter()
+    .filter(|(_, count, _)| *count > 0)
+    .collect();
+    let counts: Vec<String> = parts
         .iter()
-        .take(RULES_LISTED)
-        .map(|seen| format!("- {} ({})", title(&seen.memory), place(&seen.memory)))
+        .map(|(verb, count, _)| {
+            let unit = if *count == 1 { "rule" } else { "rules" };
+            format!("{verb} {count} {unit}")
+        })
         .collect();
-    if rules.len() > RULES_LISTED {
-        lines.push(format!("- and {} more", rules.len() - RULES_LISTED));
+    let counts = match counts.as_slice() {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        only => only.concat(),
+    };
+    let mut lines = vec![format!("{what}, which {counts}?")];
+    for (verb, _, rules) in parts {
+        lines.push(format!("It {verb}:"));
+        lines.extend(rules);
+    }
+    lines.push(TITLES_ONLY.into());
+    lines
+}
+
+/// A rule's title and where it holds.
+fn named(rule: &Memory) -> String {
+    format!("{} ({})", title(rule), place(rule))
+}
+
+/// `rules` as a list, up to [`RULES_LISTED`] and then the number left.
+fn listed(rules: impl ExactSizeIterator<Item = String>) -> Vec<String> {
+    let left = rules.len().saturating_sub(RULES_LISTED);
+    let mut lines: Vec<String> = rules
+        .take(RULES_LISTED)
+        .map(|rule| format!("- {rule}"))
+        .collect();
+    if left > 0 {
+        lines.push(format!("- and {left} more"));
     }
     lines
 }
@@ -531,7 +572,13 @@ mod tests {
     }
 
     fn import(db: &Path, input: &Value, consent: Consent<'_>) -> Outcome {
-        import_named_with(db, &serde_json::from_value(input.clone()).unwrap(), consent).unwrap()
+        import_named_with(
+            db,
+            &serde_json::from_value(input.clone()).unwrap(),
+            Zone::Hosted,
+            consent,
+        )
+        .unwrap()
     }
 
     fn asked(outcome: Outcome) -> Question {
@@ -926,6 +973,7 @@ mod tests {
                 "Forget 2 of your rules?",
                 "- Always use tabs (every project)",
                 "- Indent YAML by two (acme)",
+                TITLES_ONLY,
                 "2 other memories go too."
             ]
         );
@@ -1020,13 +1068,16 @@ mod tests {
         assert_eq!(out["applied"], true, "{out}");
         assert!(out.get("reason").is_none(), "{out}");
 
-        // Taking the file's side of a conflict changes one and ends one.
-        edit(json!({"memory_id":tabs,"title":"Tabs, except in YAML"}));
+        // Taking the file's side of a conflict changes one and ends one. The
+        // changed one also moves, which its new title and place hide.
+        edit(json!({"memory_id":tabs,"scope":"project","project":"acme"}));
         edit(json!({"memory_id":spaces,"type":"fact"}));
         let third = held(&to.db, &input, import, None);
         assert_eq!(
             third.text,
-            "Import shared.json, which changes 1 rule and ends 1 rule?\nIt changes:\n- Tabs, except in YAML (every project)\nIt ends:\n- Indent YAML by two (every project)"
+            format!(
+                "Import shared.json, which changes 1 rule and ends 1 rule?\nIt changes:\n- Always use tabs (acme), before: Always use tabs (every project)\nIt ends:\n- Indent YAML by two (every project)\n{TITLES_ONLY}"
+            )
         );
         let undo = json!({"import":out["import"]});
         let question = held(&to.db, &undo, forget, None);
@@ -1039,6 +1090,88 @@ mod tests {
             question.text
         );
         assert_eq!(copies(&to.db), 0);
+    }
+
+    #[test]
+    fn an_import_of_a_single_rule_shows_it_in_full() {
+        let (from, to) = (store(), store());
+        let tabs = stored(&from.db, &rule(TABS, json!({})));
+        let input = json!({"name":"shared.json","apply":true,"on_conflict":"use-file"});
+        let next = || {
+            shared(&from.db, &to.db);
+            let question = held(&to.db, &input, import, None);
+            let yes = Consent::App(Some(&question.digest));
+            assert_eq!(reply(import(&to.db, &input, yes))["applied"], true);
+            question.text
+        };
+        let edit = |change: Value| {
+            let mut input = json!({"memory_id":tabs,"user_confirmed":true});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            assert_eq!(
+                reply(update(&from.db, &input, Consent::Flag))["updated"],
+                true
+            );
+        };
+        assert_eq!(
+            next(),
+            "Import shared.json, which adds a rule for every project: Always use tabs?\nAlways use tabs, in every file."
+        );
+        edit(json!({"scope":"project","project":"acme","content":"Tabs."}));
+        assert_eq!(
+            next(),
+            "Import shared.json, which changes your rule for acme: Always use tabs?\nTabs.\nBefore, it was for: every project\nText before: Always use tabs, in every file."
+        );
+        edit(json!({"type":"fact"}));
+        assert_eq!(
+            next(),
+            "Import shared.json, which ends your rule for acme: Always use tabs?\nTabs."
+        );
+    }
+
+    #[test]
+    fn a_forget_that_would_do_nothing_says_why_without_the_flag() {
+        let (from, to) = (store(), store());
+        stored(
+            &from.db,
+            &rule("Oslo", json!({"type":"fact","origin":"claude:session/a"})),
+        );
+        shared(&from.db, &to.db);
+        let input = json!({"name":"shared.json","apply":true,"user_confirmed":true});
+        let name = reply(import(&to.db, &input, Consent::Flag))["import"].clone();
+        let undo = json!({"import":name});
+        let reason = |input: &Value| {
+            let reply = reply(forget(&to.db, input, Consent::App(None)));
+            assert_eq!(reply["deleted"], false, "{reply}");
+            reply["reason"].to_string()
+        };
+        assert!(reason(&undo).contains("pass user_confirmed"));
+        let mut yes = undo.clone();
+        yes["user_confirmed"] = json!(true);
+        assert_eq!(reply(forget(&to.db, &yes, Consent::Flag))["deleted"], true);
+        for (input, why) in [
+            (json!({"memory_id":Uuid::new_v4()}), "No memory has this id"),
+            (json!({"memory_id":"0000abcd"}), "0000abcd"),
+            (json!({}), "Give exactly one of"),
+            (undo, "This import was undone already"),
+        ] {
+            let reason = reason(&input);
+            assert!(
+                reason.contains(why) && !reason.contains("user_confirmed"),
+                "{reason}"
+            );
+        }
+        // A memory another conversation stated too stays, and still loses
+        // this one's name: that takes the flag.
+        let kept = stored(
+            &to.db,
+            &rule("Bergen", json!({"type":"fact","origin":"claude:session/a"})),
+        );
+        let again = json!({"type":"fact","confirms":kept,"origin":"claude:session/b","user_confirmed":true});
+        reply(record(&to.db, &rule("Bergen", again), Consent::Flag));
+        assert!(reason(&json!({"origin":"claude:session/b"})).contains("pass user_confirmed"));
     }
 
     #[test]
@@ -1081,18 +1214,20 @@ mod tests {
                 )
             })
             .collect();
-        let question = of_import("Import a.json", &BTreeMap::new(), &seen).unwrap();
+        let question = of_import("Import a.json", &BTreeMap::new(), &seen, Zone::Hosted).unwrap();
         assert!(
             question
                 .text
                 .starts_with("Import a.json, which adds 23 rules?")
         );
         assert!(
-            question.text.ends_with("\n- and 3 more"),
+            question
+                .text
+                .ends_with(&format!("\n- and 3 more\n{TITLES_ONLY}")),
             "{}",
             question.text
         );
-        assert_eq!(question.text.lines().count(), 2 + RULES_LISTED + 1);
+        assert_eq!(question.text.lines().count(), 2 + RULES_LISTED + 2);
     }
 
     #[test]

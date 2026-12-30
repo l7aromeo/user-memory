@@ -34,7 +34,7 @@ use super::{
     selection::{Filter, Subset, candidates, local_path},
     similar::{Draft, Pool, similar},
     titles::{self, Titles},
-    until::Until,
+    until::{Until, Zone},
     write::{Missing, Record, check_support, normalize},
 };
 use crate::private;
@@ -966,6 +966,7 @@ pub fn import_document(
         File { name, document },
         apply.then_some(Yes {
             consent: Consent::Flag,
+            zone: Zone::Local,
             vouched: true,
         }),
         on_conflict,
@@ -1107,6 +1108,8 @@ struct File<'a> {
 #[derive(Clone, Copy)]
 struct Yes<'a> {
     consent: Consent<'a>,
+    /// Where the question is shown, for the dates in it.
+    zone: Zone,
     /// Whether the call says the user approved it: enough where the app
     /// cannot ask, and for an import that leaves every rule as it was.
     vouched: bool,
@@ -1627,7 +1630,7 @@ fn import(
     let staled = newly_stale(&tx, &before)?;
     if let Some((rules, unapplied)) = asking {
         let what = format!("Import {name}");
-        match question::of_import(&what, &rules, &question::rules(&tx)?) {
+        match question::of_import(&what, &rules, &question::rules(&tx)?, yes.zone) {
             Some(question) if !yes.consent.covers(&question) => return Ok(Outcome::Ask(question)),
             None if !yes.vouched => return Ok(preview(unapplied)),
             _ => {}
@@ -1927,7 +1930,7 @@ pub fn export_named(db: &Path, input: &ExportMemories) -> Result<Value> {
 /// Previews, or with `apply` and `user_confirmed` applies, the import of
 /// `name` from the exports directory.
 pub fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
-    import_named_with(db, input, Consent::Flag)?.reply()
+    import_named_with(db, input, Zone::Local, Consent::Flag)?.reply()
 }
 
 /// [`import_named`], for a caller that can ask the user: an import that
@@ -1935,6 +1938,7 @@ pub fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
 pub fn import_named_with(
     db: &Path,
     input: &ImportMemories,
+    zone: Zone,
     consent: Consent<'_>,
 ) -> Result<Outcome> {
     let name = checked_name(&input.name)?;
@@ -1951,6 +1955,7 @@ pub fn import_named_with(
         },
         (input.apply && (input.user_confirmed || consent.asks())).then_some(Yes {
             consent,
+            zone,
             vouched: input.user_confirmed,
         }),
         input.on_conflict,

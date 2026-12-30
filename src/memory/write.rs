@@ -1383,6 +1383,10 @@ fn mark_distinct(db: &Path, mut input: Update) -> Result<Value> {
 const FORGET_NEEDS_REQUEST: &str =
     "Forgetting needs the user's request: pass user_confirmed when the user asked to forget it.";
 
+/// Said to a forget of an id no memory has.
+const FORGET_UNKNOWN: &str =
+    "No memory has this id: it may be forgotten already; search for the one the user means.";
+
 pub fn forget(db: &Path, input: Forget) -> Result<Value> {
     forget_with(db, input, Zone::Local, Consent::Flag)?.reply()
 }
@@ -1403,10 +1407,13 @@ pub fn forget_with(db: &Path, input: Forget, zone: Zone, consent: Consent<'_>) -
     let conn = connect(db)?;
     let tx = write(&conn)?;
     if consent.asks() {
-        match forget_question(&tx, db, &input, zone)? {
+        let (question, idle) = try_forget(&tx, db, &input, zone)?;
+        match question {
             Some(question) if !consent.covers(&question) => return Ok(Outcome::Ask(question)),
+            // One that would do nothing says why: the flag would not help.
             None if unconfirmed => {
-                return Ok(json!({"deleted":false,"reason":FORGET_NEEDS_REQUEST}).into());
+                let needs = || json!({"deleted":false,"reason":FORGET_NEEDS_REQUEST});
+                return Ok(idle.unwrap_or_else(needs).into());
             }
             _ => {}
         }
@@ -1419,15 +1426,15 @@ pub fn forget_with(db: &Path, input: Forget, zone: Zone, consent: Consent<'_>) -
     Ok(result.into())
 }
 
-/// The question `input` needs, from deleting what it names and putting it
-/// back, all in the write turn `tx`. No copy is made for it: a no would
-/// leave the file behind.
-fn forget_question(
+/// Deletes what `input` names and puts it back, all in the write turn
+/// `tx`: the question it needs, and its reply when it does nothing. No copy
+/// is made for it: a no would leave the file behind.
+fn try_forget(
     tx: &Connection,
     db: &Path,
     input: &Forget,
     zone: Zone,
-) -> Result<Option<Question>> {
+) -> Result<(Option<Question>, Option<Value>)> {
     let before = question::rules(tx)?;
     let held = super::migrate::memory_rows(tx)?;
     tx.execute_batch("SAVEPOINT trial")?;
@@ -1435,14 +1442,22 @@ fn forget_question(
     let after = question::rules(tx)?;
     let count = usize::try_from(held - super::migrate::memory_rows(tx)?)?;
     tx.execute_batch("ROLLBACK TO trial; RELEASE trial")?;
-    if deleted.is_err() {
-        return Ok(None);
-    }
+    let reply = match deleted {
+        Ok(reply) => reply,
+        Err(refusal) => return Ok((None, Some(refusal))),
+    };
+    let none = |list: &str| reply[list].as_array().is_none_or(Vec::is_empty);
+    let idle = reply["deleted"] == false && none("restored");
     if let Some(import) = &input.import {
         let what = format!("Undo the import {}", import.trim());
-        return Ok(question::of_import(&what, &before, &after));
+        let question = question::of_import(&what, &before, &after, zone);
+        return Ok((question, idle.then_some(reply)));
     }
-    Ok(question::of_forget(&before, &after, count, zone))
+    // A conversation with nothing to delete can still lose its name on the
+    // memories others stated too, and its links.
+    let idle = idle && none("kept") && reply["unlinked"].as_u64().unwrap_or(0) == 0;
+    let question = question::of_forget(&before, &after, count, zone);
+    Ok((question, idle.then_some(reply)))
 }
 
 /// Deletes what `input` names in the write turn `tx`, and says what else
@@ -1474,7 +1489,11 @@ fn delete(
                 Err(reason) => return Ok(Err(json!({"deleted":false,"reason":reason}))),
             };
             let count = tx.execute("DELETE FROM memories WHERE id=?1", [id.to_string()])?;
-            json!({"deleted":count>0,"id":id})
+            let mut reply = json!({"deleted":count>0,"id":id});
+            if count == 0 {
+                reply["reason"] = json!(FORGET_UNKNOWN);
+            }
+            reply
         }
         (None, Some(origin), None) if !origin.is_empty() => {
             let deleting: i64 = tx.query_row(
