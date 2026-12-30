@@ -2,6 +2,7 @@
 
 use super::line::{Role, Word, in_word, is_flag, placeholder};
 use super::seen;
+use std::str::Chars;
 
 /// The marks that join names into one word: a path, a list, a setting, an
 /// account at a host, a port or a tag, an address's query.
@@ -236,9 +237,27 @@ impl Wanted {
             && (self.ending || JOINTS.contains(&before) || self.dotted && before == '.')
     }
 
+    /// The letters of short options written together: `r` and `f` of `-rf`.
+    pub(super) fn letters(&self) -> Option<Chars<'_>> {
+        letters(&self.text).filter(|_| self.role == Role::Own)
+    }
+
     /// Whether it is one of the letters of `word`: `-r` in `-rf`.
     pub(super) fn is_letter_of(&self, word: Word<'_>) -> bool {
-        self.role == Role::Own && word.role == Role::Own && is_letter_of(&self.text, word.text)
+        let letter = self.letters().filter(|_| self.text.len() == SHORT);
+        let mut letter = letter.into_iter().flatten();
+        letter.next().is_some_and(|letter| has_letter(word, letter)) && word.text != self.text
+    }
+
+    /// The value `word` has written onto this short option: `prod-db` in
+    /// `-hprod-db` or `-h=prod-db`, for `-h`.
+    pub(super) fn glued_value<'a>(&self, word: Word<'a>) -> Option<Word<'a>> {
+        if word.role != Role::Own || self.letters().is_none() || self.text.len() != SHORT {
+            return None;
+        }
+        let value = word.text.strip_prefix(&self.text)?;
+        let value = value.strip_prefix([':', '=']).unwrap_or(value);
+        (!value.is_empty()).then_some(Word::plain(value))
     }
 
     /// Where it ends inside a quoted text, looked for from `start`.
@@ -253,17 +272,24 @@ impl Wanted {
     }
 }
 
-/// See [`Wanted::is_letter_of`]. At most four letters stand together: a
-/// longer word after one dash is an option's name, such as `-chdir`.
-fn is_letter_of(letter: &str, word: &str) -> bool {
-    let (Some(letter), Some(letters)) = (letter.strip_prefix('-'), word.strip_prefix('-')) else {
-        return false;
-    };
-    letter.len() == 1
-        && letter.starts_with(|c: char| c.is_ascii_alphabetic())
-        && (2..=4).contains(&letters.len())
-        && letters.chars().all(|c| c.is_ascii_alphabetic())
-        && letters.contains(letter)
+/// How long one short option is: `-r`.
+const SHORT: usize = 2;
+
+/// The most letters that stand together after one dash. A longer word there
+/// is an option's name, such as `-chdir`.
+const MAX_LETTERS: usize = 4;
+
+/// The letters of `word` when it is short options, together or alone.
+fn letters(word: &str) -> Option<Chars<'_>> {
+    let letters = word.strip_prefix('-')?;
+    ((1..=MAX_LETTERS).contains(&letters.len()) && letters.chars().all(|c| c.is_ascii_alphabetic()))
+        .then(|| letters.chars())
+}
+
+/// Whether `word` gives the short option `letter`, alone or among others.
+pub(super) fn has_letter(word: Word<'_>, letter: char) -> bool {
+    let letters = letters(word.text).filter(|_| word.role == Role::Own);
+    letters.is_some_and(|mut letters| letters.any(|c| c == letter))
 }
 
 /// The value written onto a short option: `prod-db` in `-hprod-db`, `5432`

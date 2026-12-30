@@ -1,7 +1,7 @@
 //! The words of a guard in one command of a step.
 
 use super::line::{Part, Role, Word};
-use super::word::{Edge, FOLDERS, Given, Wanted, glued};
+use super::word::{Edge, FOLDERS, Given, Wanted, glued, has_letter};
 
 /// How a guard's words are read. The examples settle it
 /// ([`super::Reading::all`]).
@@ -131,20 +131,42 @@ pub(super) fn follows(
             rest.push(part);
             continue;
         }
-        let at = (0..words.len()).find(|&k| {
-            !taken[k] && (part.is_letter_of(words[k]) || part.takes(words[k], given, edge, quoted))
-        });
-        let Some(at) = at else {
-            return false;
+        let is_option = |k: usize, given: &mut Given| {
+            part.is_letter_of(words[k]) || part.takes(words[k], given, edge, quoted)
         };
-        taken[at] = !part.is_letter_of(words[at]);
-        // An option's value stands right after it.
+        let mut free = (0..words.len()).filter(|&k| !taken[k]);
+        // An option's value stands right after it, or is written onto it.
         if let Some(value) = wanted.get(i).filter(|value| !value.is_flag())
-            && let Some(&word) = words.get(at + 1)
-            && value.takes(word, given, edge, quoted)
+            && let Some((places, found)) = free.clone().find_map(|k| {
+                let mut found = given.clone();
+                if part
+                    .glued_value(words[k])
+                    .is_some_and(|glued| value.takes(glued, &mut found, edge, quoted))
+                {
+                    return Some((k..k + 1, found));
+                }
+                let follows = is_option(k, &mut found)
+                    && words
+                        .get(k + 1)
+                        .is_some_and(|&word| value.takes(word, &mut found, edge, quoted));
+                // Other options may share the letter's word.
+                let start = if part.is_letter_of(words[k]) {
+                    k + 1
+                } else {
+                    k
+                };
+                follows.then_some((start..k + 2, found))
+            })
         {
-            taken[at + 1] = true;
+            *given = found;
+            taken[places].fill(true);
             i += 1;
+        } else if let Some(at) = free.find(|&k| is_option(k, given)) {
+            taken[at] = !part.is_letter_of(words[at]);
+        } else if !part.letters().is_some_and(|mut letters| {
+            letters.all(|letter| words.iter().any(|&word| has_letter(word, letter)))
+        }) {
+            return false;
         }
     }
     let mut rest = rest.into_iter().peekable();
