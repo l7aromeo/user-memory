@@ -84,6 +84,14 @@ fn a_line_reads_as_the_commands_it_runs() {
         ("(a)|\nb |& c", &["a", "| b", "| c"]),
         ("diff <(ls a) b", &["ls·a", "diff·$·b"]),
         ("git \\\n push 'a' \"b\\\nc\"", &["git·push·a·bc"]),
+        // A comment is no command, and a name that opens with its mark no
+        // comment.
+        ("ls # don't git push\nrm a", &["ls", "rm·a"]),
+        ("# <<E\nls #\na $(b # c)\n)", &["ls", "b", "a·$"]),
+        (
+            "send #general a#b 'x' '# y' \\# z",
+            &["send·#general·a#b·x·# y·#·z"],
+        ),
         // A here-document's body is text.
         ("cat <<'E' > a\nrm b\nE\nls", &["cat·>·[a]", "edit·a", "ls"]),
         ("tee a <<-E\n\trm b\n\tE", &["tee·a"]),
