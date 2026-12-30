@@ -10,7 +10,7 @@ use super::{
     project_key,
     question::{self, Consent, Outcome, Question, Seen},
     read::RULE_TYPES,
-    schema::{LIVE, connect, get, write},
+    schema::{LIVE, connect, get, write_as},
     selection::refuse_local_paths,
     similar::{self, Candidate, Draft, Pool, Signal},
     until::{self, Until, Zone},
@@ -542,6 +542,19 @@ fn unchanged<T: From<Value>>(reason: &str) -> Result<T> {
     Ok(json!({"updated":false,"reason":reason}).into())
 }
 
+impl Record {
+    /// Whether it stores a new rule, as [`standing_rule`] will read it: a
+    /// restatement stores nothing new.
+    ///
+    /// [`standing_rule`]: super::read::standing_rule
+    pub(super) fn makes_rule(&self) -> bool {
+        let kind = clean(&self.memory_type, usize::MAX).to_lowercase();
+        self.source == Source::Explicit
+            && self.confirms.is_none()
+            && RULE_TYPES.contains(&kind.as_str())
+    }
+}
+
 /// Records `input` on this machine, on the call's own `user_confirmed`.
 pub fn record(db: &Path, input: Record) -> Result<Value> {
     record_with(db, input, Zone::Local, Consent::Flag)?.reply()
@@ -560,15 +573,7 @@ pub fn record_with(
     input.take_flags();
     // The user answers the question about a rule themselves, so the agent
     // need not vouch for one. A restatement asks nothing and still does.
-    if consent.asks()
-        && input.source == Source::Explicit
-        && input.confirms.is_none()
-        && RULE_TYPES.contains(
-            &clean(&input.memory_type, usize::MAX)
-                .to_lowercase()
-                .as_str(),
-        )
-    {
+    if consent.asks() && input.makes_rule() {
         input.user_confirmed = true;
     }
     if let Some(until) = &mut input.until
@@ -602,7 +607,7 @@ pub fn record_with(
         None => similar::embed_draft(&draft(&input)),
     };
     let conn = connect(db)?;
-    let mut tx = write(&conn)?;
+    let mut tx = write_as(&conn, consent)?;
     // A merge's new memory says so in its history; every event of this
     // write names the conversation.
     tx.note(input.merge.then_some("merge"), None, &input.origin)?;
@@ -968,10 +973,10 @@ pub fn update_with(
         return unchanged(reason);
     }
     if !input.distinct_from.is_empty() {
-        return mark_distinct(db, input).map(Outcome::Reply);
+        return mark_distinct(db, input, consent).map(Outcome::Reply);
     }
     let conn = connect(db)?;
-    let mut tx = write(&conn)?;
+    let mut tx = write_as(&conn, consent)?;
     let memory_id = match full_id(&tx, &input.memory_id)? {
         Ok(id) => id,
         Err(reason) => return unchanged(&reason),
@@ -1277,7 +1282,7 @@ fn end_condition(db: &Path, input: Update, zone: Zone, consent: Consent<'_>) -> 
         return refused("Origin must be a short reference of at most 240 characters");
     }
     let conn = connect(db)?;
-    let mut tx = write(&conn)?;
+    let mut tx = write_as(&conn, consent)?;
     let memory_id = match full_id(&tx, &input.memory_id)? {
         Ok(id) => id,
         Err(reason) => return refused(&reason),
@@ -1325,7 +1330,7 @@ fn end_condition(db: &Path, input: Update, zone: Zone, consent: Consent<'_>) -> 
 /// `distinct_from`. Only the pairs are written: no memory changes source,
 /// status, origins or timestamps, so nothing becomes stale. Superseded and
 /// stale memories may be named; a pair outlives neither memory.
-fn mark_distinct(db: &Path, mut input: Update) -> Result<Value> {
+fn mark_distinct(db: &Path, mut input: Update, consent: Consent<'_>) -> Result<Value> {
     let refused = |reason: &str| Ok(json!({"updated":false,"reason":reason}));
     let changes = input.memory_type.is_some()
         || input.category.is_some()
@@ -1345,7 +1350,7 @@ fn mark_distinct(db: &Path, mut input: Update) -> Result<Value> {
         return refused("Mark memories distinct separately from changing one");
     }
     let conn = connect(db)?;
-    let tx = write(&conn)?;
+    let tx = write_as(&conn, consent)?;
     let memory_id = match full_id(&tx, &input.memory_id)? {
         Ok(id) => id,
         Err(reason) => return refused(&reason),
@@ -1396,7 +1401,7 @@ pub fn forget_with(db: &Path, input: Forget, zone: Zone, consent: Consent<'_>) -
         ..input
     };
     let conn = connect(db)?;
-    let tx = write(&conn)?;
+    let tx = write_as(&conn, consent)?;
     if consent.asks() {
         let (question, idle) = try_forget(&tx, db, &input, zone)?;
         match question {
@@ -1409,7 +1414,7 @@ pub fn forget_with(db: &Path, input: Forget, zone: Zone, consent: Consent<'_>) -
             _ => {}
         }
     }
-    let mut result = match delete(&tx, db, &input, true)? {
+    let mut result = match delete(&tx, db, &input, !matches!(consent, Consent::Rehearsal))? {
         Ok(result) => result,
         Err(refusal) => return Ok(refusal.into()),
     };

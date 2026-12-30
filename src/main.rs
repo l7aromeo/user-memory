@@ -342,8 +342,8 @@ impl UserMemoryServer {
     )]
     async fn record(
         &self,
-        Parameters(input): Parameters<memory::Record>,
         app: asking::App,
+        Parameters(input): Parameters<memory::Record>,
     ) -> CallToolResponse {
         let db = self.db.clone();
         let client = self.caller(app.peer());
@@ -448,8 +448,8 @@ impl UserMemoryServer {
     )]
     async fn import(
         &self,
-        Parameters(input): Parameters<memory::ImportMemories>,
         app: asking::App,
+        Parameters(input): Parameters<memory::ImportMemories>,
     ) -> CallToolResponse {
         let db = self.db.clone();
         let client = self.caller(app.peer());
@@ -514,8 +514,8 @@ impl UserMemoryServer {
     )]
     async fn update(
         &self,
-        Parameters(input): Parameters<memory::Update>,
         app: asking::App,
+        Parameters(input): Parameters<memory::Update>,
     ) -> CallToolResponse {
         let db = self.db.clone();
         let client = self.caller(app.peer());
@@ -545,8 +545,8 @@ impl UserMemoryServer {
     )]
     async fn forget(
         &self,
-        Parameters(input): Parameters<memory::Forget>,
         app: asking::App,
+        Parameters(input): Parameters<memory::Forget>,
     ) -> CallToolResponse {
         let db = self.db.clone();
         let client = self.caller(app.peer());
@@ -932,7 +932,7 @@ async fn run(mut cli: Cli) -> Result<()> {
     // everything else this program does before a command.
     let quiet = match &cli.command {
         Command::PreToolUse { client, limit } => {
-            Some(session::pre_tool_use(*client, limit.context_limit))
+            Some(session::pre_tool_use(*client, limit.context_limit).await)
         }
         Command::PostToolUse { client, limit } => {
             Some(session::post_tool_use(*client, limit.context_limit))

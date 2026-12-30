@@ -79,7 +79,7 @@ pub(super) const NAMED: i64 = -2;
 /// [`SCHEMA`] takes the next number free on `main` when it lands; a branch
 /// still open takes the next after whichever lands before it, at its
 /// rebase, and adds its layout's entry to the upgrade test.
-const VERSION: i64 = 6;
+const VERSION: i64 = 7;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS contexts(
@@ -104,6 +104,10 @@ CREATE TABLE IF NOT EXISTS spawns(
     anchors TEXT NOT NULL,
     claimed INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS turns(
+    prompt TEXT PRIMARY KEY,
+    typed INTEGER NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS shown(
     agent TEXT NOT NULL,
     memory TEXT NOT NULL,
@@ -1235,6 +1239,26 @@ impl State {
 }
 
 impl State {
+    /// Notes that a message arrived in the turn `prompt`, and whether a
+    /// person typed it; one typed message makes the turn theirs.
+    pub(super) fn turn(&mut self, prompt: &str, typed: bool) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO turns(prompt, typed) VALUES (?1, ?2) ON CONFLICT(prompt) DO UPDATE SET typed = max(typed, excluded.typed)",
+            params![prompt, typed],
+        )?;
+        Ok(())
+    }
+
+    /// Whether a person typed in the turn `prompt`; none for one not noted.
+    pub(super) fn typed_in(&self, prompt: &str) -> Result<Option<bool>> {
+        Ok(self
+            .conn
+            .query_row("SELECT typed FROM turns WHERE prompt = ?1", [prompt], |r| {
+                r.get(0)
+            })
+            .optional()?)
+    }
+
     /// Keeps a subagent's task, the terms of the words its parent gave it,
     /// for the subagent's start to claim by `key`.
     pub(super) fn spawn(&mut self, key: &str, terms: &Terms) -> Result<()> {
@@ -2544,6 +2568,131 @@ CREATE TABLE outcome(
          INSERT INTO meta VALUES ('origin', 'claude:session/s1');
          INSERT INTO tag_flags VALUES ('checked');
          INSERT INTO outcome VALUES ('main', 'e0000003', 1, 1);",
+        ),
+        (
+            6,
+            "CREATE TABLE contexts(
+    agent TEXT PRIMARY KEY,
+    epoch INTEGER NOT NULL,
+    actions INTEGER NOT NULL,
+    chars INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE window(
+    agent TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    failed INTEGER NOT NULL,
+    stems TEXT NOT NULL,
+    anchors TEXT NOT NULL,
+    PRIMARY KEY(agent, seq)
+) WITHOUT ROWID;
+CREATE TABLE spawns(
+    seq INTEGER PRIMARY KEY,
+    key TEXT NOT NULL,
+    stems TEXT NOT NULL,
+    anchors TEXT NOT NULL,
+    claimed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE shown(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    passage INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory, passage)
+) WITHOUT ROWID;
+CREATE TABLE held(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    passage INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    shown INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory, passage)
+) WITHOUT ROWID;
+CREATE TABLE worked(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    recorded INTEGER NOT NULL DEFAULT 0,
+    found INTEGER NOT NULL DEFAULT 0,
+    shown INTEGER NOT NULL DEFAULT 0,
+    held INTEGER NOT NULL DEFAULT 0,
+    at INTEGER NOT NULL,
+    epoch INTEGER NOT NULL,
+    sent INTEGER NOT NULL DEFAULT 0,
+    changed INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory)
+) WITHOUT ROWID;
+CREATE TABLE pushed(
+    memory TEXT NOT NULL,
+    passage INTEGER NOT NULL,
+    times INTEGER NOT NULL,
+    PRIMARY KEY(memory, passage)
+) WITHOUT ROWID;
+CREATE TABLE meta(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_folders(
+    folder TEXT PRIMARY KEY,
+    project TEXT NOT NULL,
+    common TEXT NOT NULL,
+    root TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_pending(
+    memory TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    project TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_stamps(
+    common TEXT NOT NULL,
+    path TEXT NOT NULL,
+    stamp TEXT NOT NULL,
+    PRIMARY KEY(common, path)
+) WITHOUT ROWID;
+CREATE TABLE tag_ends(
+    memory TEXT PRIMARY KEY,
+    tag TEXT NOT NULL,
+    head TEXT NOT NULL,
+    project TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE tag_flags(
+    flag TEXT PRIMARY KEY
+) WITHOUT ROWID;
+CREATE TABLE pending_hold(
+    agent TEXT PRIMARY KEY,
+    call TEXT NOT NULL,
+    command TEXT NOT NULL,
+    memories TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE outcome(
+    agent TEXT NOT NULL,
+    memory TEXT NOT NULL,
+    overridden INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    PRIMARY KEY(agent, memory)
+) WITHOUT ROWID;
+CREATE TABLE worked_roots(
+    root TEXT PRIMARY KEY,
+    project TEXT,
+    seq INTEGER NOT NULL,
+    stepped INTEGER NOT NULL
+) WITHOUT ROWID;
+INSERT INTO contexts VALUES ('main', 0, 3, 0);
+         INSERT INTO window VALUES ('main', 1, 'command', 0, 'cargo', 'cargo build');
+         INSERT INTO spawns(key, stems, anchors) VALUES ('k', 'cargo', 'cargo build');
+         INSERT INTO shown VALUES ('main', 'e0000001', 0, 3);
+         INSERT INTO held VALUES ('main', 'e0000003', 0, 2, 0);
+         INSERT INTO worked(agent, memory, read, at, epoch, changed)
+             VALUES ('main', 'e0000005', 1, 2, 0, 2);
+         INSERT INTO pushed VALUES ('e0000001', 0, 1);
+         INSERT INTO meta VALUES ('origin', 'claude:session/s1');
+         INSERT INTO tag_flags VALUES ('checked');
+         INSERT INTO outcome VALUES ('main', 'e0000003', 1, 1);
+         INSERT INTO tag_folders VALUES ('/w/app', 'github.com/acme/app', '/w/app/.git', '/w/app');
+         INSERT INTO tag_pending VALUES ('e0000001', 'v1', 'github.com/acme/app');
+         INSERT INTO tag_stamps VALUES ('/w/app/.git', 'refs', '1');
+         INSERT INTO pending_hold VALUES ('sub', 't-0', 'key', '[]');
+         INSERT INTO worked_roots VALUES ('/w/app', 'github.com/acme/app', 1, 1);",
         ),
     ];
 

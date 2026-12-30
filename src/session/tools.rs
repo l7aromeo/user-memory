@@ -10,7 +10,7 @@
 //! back once with the passages whose anchors it names (#118).
 
 use super::{
-    HookClient,
+    HookClient, asks,
     recall::{self, Call, Offer, State, Step, Use},
     step_folders,
 };
@@ -114,10 +114,17 @@ pub(crate) fn acts_on(client: HookClient, tool: &str) -> bool {
 /// outside the session's own tool calls, such as through the CLI, then holds
 /// the very next command when the fold fits, and the command after it when
 /// not.
-pub fn pre_tool_use(client: HookClient, _context_limit: Option<usize>) -> String {
+///
+/// A call of this program's own that may touch a rule is asked about
+/// instead ([`asks::ask`]).
+pub async fn pre_tool_use(client: HookClient, _context_limit: Option<usize>) -> String {
     let started = Instant::now();
     let payload = payload();
-    let Some(_tool) = tool_name(&payload).filter(|tool| acts_on(client, tool)) else {
+    let called = tool_name(&payload);
+    if let Some(tool) = called.as_deref().and_then(asks::asking_tool) {
+        return asks::ask(client, tool, &payload).await.unwrap_or_default();
+    }
+    let Some(_tool) = called.filter(|tool| acts_on(client, tool)) else {
         return String::new();
     };
     let Some(session) = Session::of(client, &payload, tool_deadline(started)) else {

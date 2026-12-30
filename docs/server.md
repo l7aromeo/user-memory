@@ -165,7 +165,7 @@ other than the host connect only through the proxy.
        proxy_send_timeout 300s;
    }
 
-   location ~ ^/(use|stopped|tags|auth/token)$ {  # session hooks, a token's scope
+   location ~ ^/(use|stopped|tags|question|auth/token)$ {  # session hooks, a token's scope
        proxy_pass http://127.0.0.1:8765;        # bodies are at most 256 KiB
        proxy_set_header Host $host;
        proxy_set_header X-Forwarded-Proto $scheme;
@@ -183,10 +183,11 @@ other than the host connect only through the proxy.
    ```
 
    Keep the `Authorization` header intact: the server checks the token
-   itself. `/use`, `/stopped` and `/tags` carry what the session hooks
-   send and ask: what a session used, the ids of agents' notes that no
-   longer hold a command back, and the tag conditions to check and those
-   a checkout ended. `/auth/token` answers or revokes the calling token's own scope.
+   itself. `/use`, `/stopped`, `/tags` and `/question` carry what the
+   session hooks send and ask: what a session used, the ids of agents'
+   notes that no longer hold a command back, the tag conditions to check
+   and those a checkout ended, and the question about a rule before Claude
+   Code runs the call. `/auth/token` answers or revokes the calling token's own scope.
    `GET /` answers one line without a token, for health checks. The server
    answers 404 on any other path, so nothing else needs forwarding. Avoid a
    CDN in front of the server: CDNs often strip `Authorization`, cache or

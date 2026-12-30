@@ -47,12 +47,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Monitor|Agent|Task|SendMessage",
+        "matcher": "^(Bash|PowerShell|Monitor|Agent|Task|SendMessage|mcp__.+__(record|update|forget|import))$",
         "hooks": [
           {
             "type": "command",
             "command": "'/ABS/PATH/TO/user-memory' pre-tool-use --client claude",
-            "timeout": 5
+            "timeout": 20
           }
         ]
       }

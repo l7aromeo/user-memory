@@ -35,6 +35,9 @@ pub(super) struct Hook {
     subcommand: &'static str,
     /// The command bounds itself well under this; it is the client's backstop.
     timeout_seconds: u64,
+    /// Codex's limit, where it differs: Codex has the user review a handler
+    /// again when this changes.
+    codex_timeout_seconds: Option<u64>,
     status_message: Option<&'static str>,
     /// Whether Codex has this event; a Claude Code-only one is never
     /// written to Codex's file.
@@ -49,6 +52,7 @@ pub(super) const SESSION_START: Hook = Hook {
     codex_matcher: None,
     subcommand: "session-start",
     timeout_seconds: 10,
+    codex_timeout_seconds: None,
     status_message: Some("Loading user memory"),
     codex: true,
 };
@@ -62,6 +66,7 @@ pub(super) const WORKING_SET: Hook = Hook {
     codex_matcher: None,
     subcommand: "working-set",
     timeout_seconds: 10,
+    codex_timeout_seconds: None,
     status_message: None,
     codex: true,
 };
@@ -78,6 +83,7 @@ pub(super) const PRE_COMPACT: Hook = Hook {
     codex_matcher: None,
     subcommand: "pre-compact",
     timeout_seconds: 5,
+    codex_timeout_seconds: None,
     status_message: None,
     codex: false,
 };
@@ -91,6 +97,7 @@ pub(super) const PROMPT_SUBMIT: Hook = Hook {
     codex_matcher: None,
     subcommand: "prompt-submit",
     timeout_seconds: 5,
+    codex_timeout_seconds: None,
     status_message: None,
     codex: true,
 };
@@ -103,6 +110,7 @@ pub(super) const SUBAGENT_START: Hook = Hook {
     codex_matcher: None,
     subcommand: "subagent-start",
     timeout_seconds: 10,
+    codex_timeout_seconds: None,
     status_message: None,
     codex: true,
 };
@@ -110,11 +118,13 @@ pub(super) const SUBAGENT_START: Hook = Hook {
 /// The tools whose calls the pre-tool hook sees in Claude Code: its shells
 /// (`Bash`, `PowerShell` on Windows, and `Monitor`, which runs a command)
 /// and the tools that start a subagent or message one (`Agent`, earlier
-/// `Task`, and `SendMessage`). Only letters and `|`, which Claude Code, as
-/// Codex, matches as a list of whole names: a tool merely containing one,
-/// such as `mcp__x__BashTool`, is not matched (measured with Claude Code
-/// 2.1.325). The handler still ignores a tool it does not know.
-const CLAUDE_PRE_TOOLS: &str = "Bash|PowerShell|Monitor|Agent|Task|SendMessage";
+/// `Task`, and `SendMessage`), and this program's own that may touch a
+/// rule, under whatever name its server has. A matcher with more than
+/// letters and `|` is a regular expression that may match anywhere in a
+/// name, so it is anchored: `mcp__x__BashTool` is not matched (seen with
+/// Claude Code 2.1.358). The handler still ignores a tool it does not know.
+const CLAUDE_PRE_TOOLS: &str =
+    "^(Bash|PowerShell|Monitor|Agent|Task|SendMessage|mcp__.+__(record|update|forget|import))$";
 
 /// The same for Codex: every tool. Codex names its tools by namespace and
 /// name, which moved between releases (`spawn_agent`, then
@@ -125,14 +135,16 @@ const CLAUDE_PRE_TOOLS: &str = "Bash|PowerShell|Monitor|Agent|Task|SendMessage";
 /// codex-rs/hooks/src/engine/matcher.rs, 0.163.0).
 const CODEX_PRE_TOOLS: &str = "*";
 
-/// Sees each shell command and each subagent's task or message before it
-/// runs.
+/// Sees each shell command, each subagent's task or message and each call
+/// that may touch a rule before it runs.
 pub(super) const PRE_TOOL_USE: Hook = Hook {
     event: "PreToolUse",
     matcher: Some(CLAUDE_PRE_TOOLS),
     codex_matcher: Some(CODEX_PRE_TOOLS),
     subcommand: "pre-tool-use",
-    timeout_seconds: 5,
+    // More than the hook's own limit for a question (`ASK_LIMIT`).
+    timeout_seconds: 20,
+    codex_timeout_seconds: Some(5),
     status_message: None,
     codex: true,
 };
@@ -144,6 +156,7 @@ pub(super) const POST_TOOL_USE: Hook = Hook {
     codex_matcher: None,
     subcommand: "post-tool-use",
     timeout_seconds: 5,
+    codex_timeout_seconds: None,
     status_message: None,
     codex: true,
 };
@@ -156,6 +169,7 @@ pub(super) const POST_TOOL_USE_FAILURE: Hook = Hook {
     codex_matcher: None,
     subcommand: "post-tool-use",
     timeout_seconds: 5,
+    codex_timeout_seconds: None,
     status_message: None,
     codex: false,
 };
@@ -280,7 +294,8 @@ fn entry_for(hook: Hook, binary: &Path, target: Target, windows: bool) -> Value 
             "command": command_for(hook, binary, target, windows),
         })
     };
-    handler["timeout"] = json!(hook.timeout_seconds);
+    let codex_timeout = hook.codex_timeout_seconds.filter(|_| client == "codex");
+    handler["timeout"] = json!(codex_timeout.unwrap_or(hook.timeout_seconds));
     if let Some(message) = hook.status_message {
         handler["statusMessage"] = json!(message);
     }
@@ -668,7 +683,7 @@ mod tests {
                 limit,
             )
         };
-        let claude = "Bash|PowerShell|Monitor|Agent|Task|SendMessage";
+        let claude = "^(Bash|PowerShell|Monitor|Agent|Task|SendMessage|mcp__.+__(record|update|forget|import))$";
         assert_eq!(
             shape(Target::new("claude")),
             [
@@ -785,7 +800,18 @@ mod tests {
     /// on in the binary.
     #[test]
     fn the_claude_pre_tool_matcher_is_the_binarys_list() {
-        assert_eq!(CLAUDE_PRE_TOOLS, crate::session::CLAUDE_TOOLS.join("|"));
+        let tools = crate::session::CLAUDE_TOOLS.join("|");
+        let asking = crate::memory::ASKING_TOOLS.join("|");
+        assert_eq!(CLAUDE_PRE_TOOLS, format!("^({tools}|mcp__.+__({asking}))$"));
+        // The client stops the hook only after its own limit; Codex's stays
+        // as the user approved it.
+        let limit = |client| {
+            entry(PRE_TOOL_USE, Path::new(BINARY), Target::new(client))["hooks"][0]["timeout"]
+                .as_u64()
+                .unwrap()
+        };
+        assert!(limit("claude") > crate::session::ASK_LIMIT.as_secs());
+        assert_eq!(limit("codex"), 5);
     }
 
     #[test]

@@ -17,6 +17,7 @@ use super::{
 };
 use anyhow::Result;
 use rusqlite::Connection;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use uuid::Uuid;
@@ -34,12 +35,15 @@ pub enum Consent<'a> {
     /// The user's answer in the app: the digest of the question they said
     /// yes to, or `None` before they were asked.
     App(Option<&'a str>),
+    /// Nobody's: the write only finds its question, and changes nothing
+    /// even where it needs none.
+    Rehearsal,
 }
 
 impl Consent<'_> {
     /// Whether the app asks the user, so a rule needs no `user_confirmed`.
     pub(super) fn asks(self) -> bool {
-        matches!(self, Self::App(_))
+        matches!(self, Self::App(_) | Self::Rehearsal)
     }
 
     /// Whether the user said yes to exactly this question.
@@ -47,15 +51,19 @@ impl Consent<'_> {
         match self {
             Self::Flag => true,
             Self::App(yes) => yes == Some(question.digest.as_str()),
+            Self::Rehearsal => false,
         }
     }
 }
 
 /// What to ask the user, and what a yes to it covers.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Question {
     /// The words shown to the user.
     pub text: String,
+    /// The words where the app shows the call's own fields beside them: what
+    /// those fields do not say.
+    pub brief: String,
     /// The SHA-256 of [`text`](Self::text) and of the rules it is about in
     /// full: a yes counts for nothing else, and not once one of those
     /// rules has changed.
@@ -68,7 +76,11 @@ impl Question {
     fn new<'s>(text: String, seen: impl IntoIterator<Item = &'s Seen>) -> Self {
         let rules: Vec<Value> = seen.into_iter().map(Seen::state).collect();
         let digest = crate::setup::sha256(json!([text, rules]).to_string().as_bytes());
-        Self { text, digest }
+        Self {
+            brief: text.clone(),
+            text,
+            digest,
+        }
     }
 }
 
@@ -297,7 +309,11 @@ pub(super) fn of(
     }
     let text = wording(&after, was, &ended, zone);
     let touched = before.iter().filter(|seen| standing_rule(&seen.memory));
-    Ok(Some(Question::new(text, touched)))
+    let mut question = Question::new(text, touched);
+    if let Some(brief) = brief(&after, was, &ended, zone) {
+        question.brief = brief;
+    }
+    Ok(Some(question))
 }
 
 // The question's words. The first line is the whole question; the lines
@@ -418,19 +434,59 @@ fn wording(after: &Seen, was: Option<&Seen>, ended: &[&Seen], zone: Zone) -> Str
     if let Some(was) = was {
         lines.extend(earlier(&was.memory, rule, zone));
     }
+    lines.extend(replaced(ended));
+    lines.join("\n")
+}
+
+/// The rules in `ended`, which a rule stored in their place replaces.
+fn replaced(ended: &[&Seen]) -> Vec<String> {
     match ended {
-        [] => {}
-        [one] => lines.push(format!("Replaces your rule: {}", title(&one.memory))),
+        [] => vec![],
+        [one] => vec![format!("Replaces your rule: {}", title(&one.memory))],
         several => {
-            lines.push(format!("Replaces {} of your rules:", several.len()));
+            let mut lines = vec![format!("Replaces {} of your rules:", several.len())];
             lines.extend(
                 several
                     .iter()
                     .map(|seen| format!("- {}", title(&seen.memory))),
             );
+            lines
         }
     }
-    lines.join("\n")
+}
+
+/// The words for a rule stored where the app shows the call: it becomes a
+/// rule, where, and what it replaces; for a changed one, which rule and what
+/// it said before. `None` when the call's fields do not show the rule as it
+/// would read: it was a note, or hides characters [`visible`] writes out.
+fn brief(after: &Seen, was: Option<&Seen>, ended: &[&Seen], zone: Zone) -> Option<String> {
+    let rule = &after.memory;
+    let shown = after.shown().iter().all(|text| visible(text) == **text);
+    if !standing_rule(rule) || !shown {
+        return None;
+    }
+    let mut lines = match was {
+        None => vec![format!("Save as your rule for {}?", place(rule))],
+        Some(was) if standing_rule(&was.memory) => {
+            let was = &was.memory;
+            let mut lines = vec![format!(
+                "Change your rule for {}: {}?",
+                place(rule),
+                title(was)
+            )];
+            // The first line names it by its old title.
+            let titled = format!("Title before: {}", title(was));
+            lines.extend(
+                earlier(was, rule, zone)
+                    .into_iter()
+                    .filter(|line| *line != titled),
+            );
+            lines
+        }
+        Some(_) => return None,
+    };
+    lines.extend(replaced(ended));
+    Some(lines.join("\n"))
 }
 
 /// A rule's situation, reason and end, one line for each it has.
