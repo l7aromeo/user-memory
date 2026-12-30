@@ -144,7 +144,7 @@ impl Wanted {
         edge: Edge,
         quoted: bool,
     ) -> bool {
-        if (self.role == Role::File) != (word.role == Role::File) {
+        if !self.stands_for(word.role) {
             return false;
         }
         let word = bare(word.text);
@@ -168,6 +168,18 @@ impl Wanted {
             || quoted
                 && (spaced || word.contains(['(', ')', '\'', '"']))
                 && find_word(word, text, 0).is_some()
+    }
+
+    /// Whether a word in that role may be this one. A guard's plain word is
+    /// also a file the command reads, which is one more way to give it:
+    /// `cat < a` reads `a` as `cat a` does. A file it writes is another
+    /// matter.
+    fn stands_for(&self, role: Role) -> bool {
+        match role {
+            Role::Input => self.role != Role::Output,
+            Role::Output => self.role == Role::Output,
+            Role::Own | Role::Document => self.role == Role::Own,
+        }
     }
 
     /// Whether `text` is a run of `word`'s parts.
@@ -262,10 +274,7 @@ impl Wanted {
 
     /// Where it ends inside a quoted text, looked for from `start`.
     pub(super) fn inside(&self, word: Word<'_>, start: usize) -> Option<usize> {
-        if self.role == Role::File && word.role != Role::File
-            || self.open()
-            || !word.text.contains(char::is_whitespace)
-        {
+        if !self.stands_for(word.role) || self.open() || !word.text.contains(char::is_whitespace) {
             return None;
         }
         find_word(word.text, &self.text, start).filter(|&end| end > 0)

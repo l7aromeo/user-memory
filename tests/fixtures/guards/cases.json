@@ -50,6 +50,8 @@
     {"name": "a value kept from an earlier step", "step": "sync -t <dir>", "after": ["check <dir>"], "holds": ["sync -t a"], "passes": ["check a; sync -t a"], "breaks": [["check a", "sync -tb"]], "fine": [["check b", "sync -tb"]]},
     {"name": "a quote escaped in a quote of its own kind", "step": "git push", "holds": ["git push"], "passes": ["git pull"], "breaks": ["printf $'don\\'t\\n'; git push"], "fine": ["printf $'it\\'s; git push'", "printf 'a\\'; echo ' git push'"]},
     {"name": "a text with escaped lines", "step": "git commit Signed-off-by", "holds": ["git commit -m \"a\n\nSigned-off-by: Bot\""], "passes": ["git commit -m a"], "breaks": ["git commit -m $'a\\n\\nSigned-off-by: Bot'"], "fine": ["git commit -m $'a\\n\\nFixes b'"]},
-    {"name": "a line PowerShell continues", "step": "terraform apply", "holds": ["terraform apply"], "passes": ["terraform plan"], "breaks": ["terraform `\n  apply `\n  -auto-approve", "terraform `\r\n  apply", "Write-Host \"done`n\"; terraform apply"], "fine": ["terraform `\n  plan", "terraform `\n plan; echo apply"]}
+    {"name": "a line PowerShell continues", "step": "terraform apply", "holds": ["terraform apply"], "passes": ["terraform plan"], "breaks": ["terraform `\n  apply `\n  -auto-approve", "terraform `\r\n  apply", "Write-Host \"done`n\"; terraform apply"], "fine": ["terraform `\n  plan", "terraform `\n plan; echo apply"]},
+    {"name": "a file read in, as if it were named", "step": "cat .env", "holds": ["cat .env"], "passes": ["cat a.md", "cat .env.example"], "breaks": ["cat < .env", "cat -n <app/.env"], "fine": ["cat a > .env", "cat a >> app/.env"]},
+    {"name": "a file written, not read", "step": "cat > notes", "holds": ["cat a > notes"], "passes": ["cat notes", "cat < notes"], "breaks": ["cat < a > notes"], "fine": ["cat a < notes", "cat notes > a"]}
   ]
 }

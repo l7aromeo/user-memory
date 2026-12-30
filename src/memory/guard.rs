@@ -218,7 +218,7 @@ impl Settled {
         self.words.unless.iter().any(|unless| {
             span.iter().any(|part| {
                 let mut words = self.texts.words_of(part);
-                for word in words.iter_mut().filter(|word| word.role == Role::File) {
+                for word in words.iter_mut().filter(|word| word.role != Role::Document) {
                     word.role = Role::Own;
                 }
                 let mut given = Given::default();
