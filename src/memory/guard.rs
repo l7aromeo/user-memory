@@ -162,8 +162,17 @@ impl Settled {
             texts: Texts::None,
             words: Words::read(entry, reading.star)?,
         };
-        let outside = holds.iter().all(|step| settled.breaks(step, &[]));
-        settled.texts = if outside { Texts::Quoted } else { Texts::All };
+        let mut shown_with = |texts| {
+            settled.texts = texts;
+            holds.iter().all(|step| settled.breaks(step, &[]))
+        };
+        settled.texts = if shown_with(Texts::None) {
+            Texts::Quoted
+        } else if shown_with(Texts::Named) {
+            Texts::Documents
+        } else {
+            Texts::Statement
+        };
         Ok(settled)
     }
 
@@ -220,6 +229,7 @@ impl Settled {
             edge,
             quoted: quoted_clears,
             options_quoted: quoted_clears,
+            texts: self.texts,
         };
         self.words.unless.iter().any(|unless| {
             span.iter().any(|part| {

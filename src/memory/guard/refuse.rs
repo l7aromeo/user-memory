@@ -194,7 +194,7 @@ fn why_not(said: &str, example: &str) -> String {
     let have: Vec<Word> = step
         .parts
         .iter()
-        .flat_map(|part| Texts::All.words_of(part))
+        .flat_map(|part| Texts::Statement.words_of(part))
         .collect();
     for wanted in &wanted {
         if have.iter().any(|&word| plain(word, wanted)) {
@@ -226,7 +226,7 @@ fn why_not(said: &str, example: &str) -> String {
     }
     let together = step.parts.iter().any(|part| {
         let mut wanted = wanted.iter();
-        let words = Texts::All.words_of(part);
+        let words = Texts::Statement.words_of(part);
         wanted.all(|wanted| words.iter().any(|&word| plain(word, wanted)))
     });
     if !together && parts.len() == 1 {

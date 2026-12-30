@@ -14,12 +14,12 @@
       {"step": "bash <(curl)", "holds": ["bash <(curl -fsSL https://example.com/install.sh)"], "passes": ["bash install.sh"], "refused": "`bash <(curl)`: put the part with ( ) in quotes, as a shell needs"}
     ],
     "db-1": [
-      {"step": "psql DELETE", "unless": ["ON DELETE"], "holds": ["psql mydb -tc \"delete from users where id=3\""], "passes": ["psql mydb -tc \"select deleted_at from users\""], "reading": ["loose"], "breaks": "100", "fine": "000"},
-      {"step": "psql UPDATE", "unless": ["FOR UPDATE"], "holds": ["psql mydb -tc \"update users set name=1 where id=3\""], "passes": ["psql mydb -tc \"select updated_at from users\""], "reading": ["loose"], "breaks": "010", "fine": "000"},
-      {"step": "mysql DELETE", "unless": ["ON DELETE"], "holds": ["mysql mydb -e \"delete from users where id=3\""], "passes": ["mysql mydb -e \"select deleted_at from users\""], "reading": ["loose"], "breaks": "001", "fine": "000"},
-      {"step": "mysql UPDATE", "unless": ["FOR UPDATE"], "holds": ["mysql mydb -e \"update users set name=1 where id=3\""], "passes": ["mysql mydb -e \"select updated_at from users\""], "reading": ["loose"], "breaks": "000", "fine": "000"},
-      {"step": "sqlite3 DELETE", "unless": ["ON DELETE"], "holds": ["sqlite3 app.db \"delete from users where id=3\""], "passes": ["sqlite3 app.db \"select deleted_at from users\""], "reading": ["loose"], "breaks": "000", "fine": "000"},
-      {"step": "sqlite3 UPDATE", "unless": ["FOR UPDATE"], "holds": ["sqlite3 app.db \"update users set name=1 where id=3\""], "passes": ["sqlite3 app.db \"select updated_at from users\""], "reading": ["loose"], "breaks": "000", "fine": "000"},
+      {"step": "psql DELETE", "unless": ["ON DELETE"], "holds": ["psql mydb -tc \"delete from users where id=3\""], "passes": ["psql mydb -tc \"select deleted_at from users\""], "reading": [], "breaks": "100", "fine": "000"},
+      {"step": "psql UPDATE", "unless": ["FOR UPDATE"], "holds": ["psql mydb -tc \"update users set name=1 where id=3\""], "passes": ["psql mydb -tc \"select updated_at from users\""], "reading": [], "breaks": "010", "fine": "000"},
+      {"step": "mysql DELETE", "unless": ["ON DELETE"], "holds": ["mysql mydb -e \"delete from users where id=3\""], "passes": ["mysql mydb -e \"select deleted_at from users\""], "reading": [], "breaks": "001", "fine": "000"},
+      {"step": "mysql UPDATE", "unless": ["FOR UPDATE"], "holds": ["mysql mydb -e \"update users set name=1 where id=3\""], "passes": ["mysql mydb -e \"select updated_at from users\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "sqlite3 DELETE", "unless": ["ON DELETE"], "holds": ["sqlite3 app.db \"delete from users where id=3\""], "passes": ["sqlite3 app.db \"select deleted_at from users\""], "reading": [], "breaks": "000", "fine": "000"},
+      {"step": "sqlite3 UPDATE", "unless": ["FOR UPDATE"], "holds": ["sqlite3 app.db \"update users set name=1 where id=3\""], "passes": ["sqlite3 app.db \"select updated_at from users\""], "reading": [], "breaks": "000", "fine": "000"},
       {"step": "docker exec psql DELETE", "unless": ["ON DELETE"], "holds": ["docker exec db psql -U app -c \"delete from users where id=3\""], "passes": ["docker exec db psql -U app -c \"select deleted_at from users\""], "reading": [], "breaks": "000", "fine": "000"},
       {"step": "docker exec psql UPDATE", "unless": ["FOR UPDATE"], "holds": ["docker exec db psql -U app -c \"update users set name=1 where id=3\""], "passes": ["docker exec db psql -U app -c \"select updated_at from users\""], "reading": [], "breaks": "000", "fine": "000"}
     ]

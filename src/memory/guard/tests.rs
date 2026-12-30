@@ -422,8 +422,8 @@ fn each_reading_is_there_for_a_guard_that_needs_it_and_keeps_its_place() {
             entry(
                 "sql UPDATE",
                 &["FOR"],
-                &["sql a 'UPDATE b SET c = 1'"],
-                &["sql a 'SELECT 1 FOR UPDATE'"],
+                &["sql a UPDATE b"],
+                &["sql a UPDATE b 'FOR c'"],
             ),
         ),
         (

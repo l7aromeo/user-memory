@@ -28,15 +28,26 @@ pub(crate) struct Reading {
 pub(crate) enum Texts {
     None,
     Quoted,
+    /// Here-documents too, but the word after the first one only among the
+    /// command's own: tells which of the next two an entry needs.
+    Named,
     /// Here-documents too.
-    All,
+    Documents,
+    /// The word after the first one is itself looked for in both, so it is no
+    /// subcommand's name and other words may stand before its text: `DROP`
+    /// in `mysql shop -e "DROP DATABASE shop"`.
+    Statement,
 }
 
 impl Texts {
+    fn has_documents(self) -> bool {
+        matches!(self, Self::Named | Self::Documents | Self::Statement)
+    }
+
     /// The words of a command, and the here-documents it reads when they
     /// count.
     pub(super) fn words_of(self, part: &Part) -> Vec<Word<'_>> {
-        let documents = part.documents().filter(|_| self == Self::All);
+        let documents = part.documents().filter(|_| self.has_documents());
         part.words().chain(documents).collect()
     }
 }
@@ -49,7 +60,7 @@ pub(super) fn fits(
     reading: Reading,
     texts: Texts,
 ) -> Option<Given> {
-    let documents = texts == Texts::All;
+    let documents = texts.has_documents();
     let mut each = wanted.iter();
     if !each.all(|wanted| part.may_have(&wanted.runs, documents)) {
         return None;
@@ -72,6 +83,7 @@ pub(super) fn fits(
             edge,
             quoted: in_text,
             options_quoted: quoted,
+            texts,
         };
         return follows(wanted, &words, &mut given, look, None).then_some(given);
     }
@@ -80,6 +92,7 @@ pub(super) fn fits(
         edge,
         quoted: in_text,
         options_quoted: false,
+        texts,
     };
     for (k, &word) in words.iter().enumerate() {
         let own = word.role == Role::Own;
@@ -123,11 +136,14 @@ pub(super) struct Look {
     /// Options may too. One belongs to the command it stands with, so in
     /// `git commit -m "explain --no-verify"` it is no option of `git`.
     pub(super) options_quoted: bool,
+    /// See [`Texts::Named`] and [`Texts::Statement`].
+    pub(super) texts: Texts,
 }
 
 /// Whether `words` hold what `wanted` asks for, in its order; options may
 /// stand anywhere. Read tightly, the first other word comes right after the
-/// guard's first one, past options and their values. `begun` is where the
+/// guard's first one, past options and their values, or in a text after it
+/// ([`Texts::Statement`]). `begun` is where the
 /// guard's first word ends inside the quoted text `words` opens with, when
 /// it was found there.
 pub(super) fn follows(
@@ -142,6 +158,7 @@ pub(super) fn follows(
         edge,
         quoted,
         options_quoted,
+        texts,
     } = look;
     let mut taken = vec![false; words.len()];
     let mut rest = Vec::with_capacity(wanted.len());
@@ -199,15 +216,24 @@ pub(super) fn follows(
         && let Some(next) = rest.next_if(|next| is_name(next))
     {
         let mut found = None;
+        // Whether another word stands before, after which only a text counts.
+        let mut passed = false;
         for (k, &word) in words.iter().enumerate() {
             if taken[k] || word.is_flag() {
                 continue;
             }
-            if next.takes(word, given, edge, quoted) {
+            let named = next.takes(word, &mut Given::default(), edge, false);
+            let counts = if named {
+                !passed
+            } else {
+                texts != Texts::Named
+            };
+            if counts && next.takes(word, given, edge, quoted) {
                 found = Some(k);
                 break;
             }
-            if k == 0 || !words[k - 1].is_flag() {
+            passed |= k == 0 || !words[k - 1].is_flag();
+            if passed && texts != Texts::Statement {
                 return false;
             }
         }
