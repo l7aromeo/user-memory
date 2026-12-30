@@ -4,10 +4,16 @@
 
 use super::line::Word;
 
-/// The bits kept for a command: enough that the runs of a long text fill a
-/// small part of them, and few enough to clear for each command of a long
-/// chain.
-const BITS: usize = 1 << 16;
+/// The bits a run is spread over, and the most kept for a command: enough
+/// that the runs of a long text fill a small part of them.
+const MAX_BITS: usize = 1 << 16;
+
+/// The fewest bits kept for a command: an ordinary one has some tens of
+/// runs, and a long chain clears this many for each of its commands.
+const MIN_BITS: usize = 1 << 11;
+
+/// The bits kept for each byte of a command's words, between those two.
+const BITS_PER_BYTE: usize = 16;
 
 /// The runs of two and of three bytes in a command's words, whatever their
 /// letter case. Two runs may share a bit, so a hit says "maybe" and a miss
@@ -16,20 +22,33 @@ const BITS: usize = 1 << 16;
 pub(super) struct Seen(Vec<u64>);
 
 impl Seen {
-    pub(super) fn of<'a>(words: impl Iterator<Item = Word<'a>>) -> Self {
-        let mut seen = vec![0; BITS / u64::BITS as usize];
+    pub(super) fn of<'a>(words: impl Iterator<Item = Word<'a>> + Clone) -> Self {
+        let bytes: usize = words.clone().map(|word| word.text.len()).sum();
+        let bits = (bytes * BITS_PER_BYTE).clamp(MIN_BITS, MAX_BITS);
+        let bits = bits.next_power_of_two();
+        let mut seen = Self(vec![0; bits / u64::BITS as usize]);
         for word in words {
-            for bit in runs(&fold(word.text)) {
-                seen[bit / u64::BITS as usize] |= 1 << (bit % u64::BITS as usize);
+            for run in runs(&fold(word.text)) {
+                let (at, bit) = seen.place(run);
+                seen.0[at] |= bit;
             }
         }
-        Self(seen)
+        seen
     }
 
     /// Whether the command may have all of `runs`.
     pub(super) fn may_have(&self, runs: &[usize]) -> bool {
-        let mut runs = runs.iter();
-        runs.all(|bit| self.0[bit / u64::BITS as usize] & 1 << (bit % u64::BITS as usize) != 0)
+        runs.iter().all(|&run| {
+            let (at, bit) = self.place(run);
+            self.0[at] & bit != 0
+        })
+    }
+
+    /// The bit of a run, whose number is below [`MAX_BITS`].
+    fn place(&self, run: usize) -> (usize, u64) {
+        let bits = u64::BITS as usize;
+        let run = run % (self.0.len() * bits);
+        (run / bits, 1 << (run % bits))
     }
 }
 
@@ -40,16 +59,18 @@ pub(super) fn fold(text: &str) -> String {
     lower.map(|c| if c == 'ς' { 'σ' } else { c }).collect()
 }
 
-/// The bits of the runs in a folded text.
+/// The runs in a folded text, each as a number below [`MAX_BITS`], spread
+/// so that few share one.
 pub(super) fn runs(folded: &str) -> impl Iterator<Item = usize> {
+    let spread = |run: u32| {
+        let shift = u32::BITS - MAX_BITS.trailing_zeros();
+        (run.wrapping_mul(0x9E37_79B1) >> shift) as usize
+    };
     let bytes = folded.as_bytes();
-    let pairs = bytes
-        .windows(2)
-        .map(|run| usize::from(run[0]) << 8 | usize::from(run[1]));
-    // Spread, so that runs of three share bits with few others.
-    let threes = bytes.windows(3).map(|run| {
-        let run = u32::from_be_bytes([0, run[0], run[1], run[2]]);
-        (run.wrapping_mul(0x9E37_79B1) >> (u32::BITS - BITS.trailing_zeros())) as usize
-    });
-    pairs.chain(threes)
+    // A run of three never starts with 0, so it is no run of two.
+    let pairs = bytes.windows(2).map(|run| [0, 0, run[0], run[1]]);
+    let threes = bytes.windows(3).map(|run| [0, run[0], run[1], run[2]]);
+    pairs
+        .chain(threes)
+        .map(move |run| spread(u32::from_be_bytes(run)))
 }
