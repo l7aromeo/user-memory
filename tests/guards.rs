@@ -37,6 +37,16 @@ fn read<T: serde::de::DeserializeOwned>(path: &Path) -> T {
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
+/// The entry in a fixture's object, which holds its verdicts beside it.
+fn entry_of(written: &Value) -> Entry {
+    let fields = ["step", "unless", "after", "holds", "passes"];
+    let fields = fields.iter().filter_map(|&field| {
+        let value = written.get(field)?;
+        Some((field.to_owned(), value.clone()))
+    });
+    serde_json::from_value(Value::Object(fields.collect())).unwrap()
+}
+
 /// A step of a rule: one line, or a sequence.
 #[derive(Clone, Deserialize)]
 #[serde(untagged)]
@@ -86,7 +96,7 @@ struct Cases {
 struct Case {
     name: String,
     #[serde(flatten)]
-    entry: Entry,
+    written: Value,
     breaks: Vec<Taken>,
     fine: Vec<Taken>,
 }
@@ -131,7 +141,7 @@ fn writers() -> Vec<(PathBuf, Writer, BTreeMap<String, Rule>)> {
 
 /// An entry of `written/` with its reading and verdicts as they are now.
 fn judged(written: &Value, rule: &Rule) -> Value {
-    let entry: Entry = serde_json::from_value(written.clone()).unwrap();
+    let entry = entry_of(written);
     let mut row = written.clone();
     let row_fields = row.as_object_mut().unwrap();
     for field in ["reading", "breaks", "fine", "refused"] {
@@ -258,7 +268,7 @@ fn the_rounds_keep_their_totals() {
         for (rule, entries) in &writer.guards {
             let rule = &rules[rule];
             let entries = entries.iter().filter_map(|entry| {
-                let entry: Entry = serde_json::from_value(entry.clone()).unwrap();
+                let entry = entry_of(entry);
                 Some((Settled::settle(&entry).ok()?, BTreeSet::new()))
             });
             let mut guard = Guard {
@@ -308,7 +318,7 @@ fn each_case_holds_what_breaks_its_rule_and_nothing_else() {
     let cases: Cases = read(&fixtures().join("cases.json"));
     let mut wrong = Vec::new();
     for case in &cases.cases {
-        let entry = match Settled::settle(&case.entry) {
+        let entry = match Settled::settle(&entry_of(&case.written)) {
             Ok(entry) => entry,
             Err(refusal) => {
                 wrong.push(format!("{}: refused: {refusal}", case.name));
@@ -333,7 +343,7 @@ fn each_case_holds_what_breaks_its_rule_and_nothing_else() {
 fn the_first_reading_that_gets_every_example_right_is_taken() {
     for (path, writer, _) in writers() {
         for entry in writer.guards.values().flatten() {
-            let entry: Entry = serde_json::from_value(entry.clone()).unwrap();
+            let entry = entry_of(entry);
             // An entry that can't be read has no readings to choose from.
             let Ok(readings) = Reading::all(&entry) else {
                 assert!(Settled::settle(&entry).is_err());
@@ -365,7 +375,7 @@ fn a_long_step_meets_every_guard_in_time() {
     let entries: Vec<Settled> = writers()
         .iter()
         .flat_map(|(_, writer, _)| writer.guards.values().flatten())
-        .filter_map(|entry| Settled::settle(&serde_json::from_value(entry.clone()).unwrap()).ok())
+        .filter_map(|entry| Settled::settle(&entry_of(entry)).ok())
         .collect();
     let chain: Vec<String> = (0..400)
         .map(|n| format!("cmd{n} --opt=a/b{n} x | sort > out{n}"))

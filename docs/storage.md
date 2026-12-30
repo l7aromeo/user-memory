@@ -60,7 +60,12 @@ the history, counted as a change and queued for the keyword index, as a
 change of the content is. Since schema version 18, `memory_no_targets`
 holds the memories the user said need no targets (review's `no_targets`),
 one row each with when; a row goes when the memory is forgotten or its
-targets are set.
+targets are set. Since schema version 19 each memory's guard is its `guard`
+column: a JSON list of entries as the agent wrote them, `[]` when no step
+can show the rule broken, and null while nobody has said, as the migration
+leaves every memory. A change of it is recorded in the history and counted
+as a change, and is not queued for the keyword index, which does not hold
+it.
 
 ### Writing from another program
 

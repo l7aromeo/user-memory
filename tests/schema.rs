@@ -258,7 +258,7 @@ fn data(db: &Path, version: i64) -> Vec<Vec<String>> {
 /// The first schema version that records which memories sessions used.
 const USE_VERSION: i64 = 12;
 /// The schema version this binary writes, which a migration reaches.
-const LATEST: i64 = 18;
+const LATEST: i64 = 19;
 /// The first schema version that orders the writes of use.
 const SEQ_VERSION: i64 = 14;
 
@@ -450,7 +450,7 @@ macro_rules! earlier_snapshots {
 }
 
 earlier_snapshots!(
-    v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17,
+    v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, v16, v17, v18,
 );
 
 /// The version a case module of `earlier_snapshots!` is named after.
@@ -535,10 +535,44 @@ fn triggers(db: &Path) -> std::collections::BTreeMap<String, String> {
         .collect()
 }
 
+/// The triggers version 19 writes again, since they list a memory's
+/// columns and it adds one.
+const LIST_COLUMNS: [&str; 3] = [
+    "memory_change_updated",
+    "memory_event_changed",
+    "memory_use_reset",
+];
+
+// Version 19 adds the guard's column: no memory gets a guard, no event is
+// written, and only the triggers that list the columns change.
+#[test]
+fn migrating_to_version_19_gives_no_memory_a_guard_and_keeps_the_history() {
+    let dir = tempdir().unwrap();
+    let db = store_from_snapshot(dir.path(), 18);
+    let (events, before) = (history(&db).unwrap(), triggers(&db));
+    let out = migrate(dir.path(), &db, 18);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(history(&db).unwrap(), events, "every event kept as it was");
+    let after = triggers(&db);
+    assert_eq!(after.len(), before.len());
+    let changed: Vec<&String> = before
+        .iter()
+        .filter(|(name, sql)| after.get(*name) != Some(sql))
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(changed, LIST_COLUMNS);
+    let guards: i64 = Connection::open(&db)
+        .unwrap()
+        .query_row("SELECT count(guard) FROM memories", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(guards, 0);
+}
+
 // Version 18 rebuilds the history's table for its new operation: a
 // version 17 store holding an event of every operation keeps each row as
-// it was, and every trigger with the same SQL, gaining only the two that
-// keep a decline; the rebuilt table takes the new operation.
+// it was, and every trigger with the same SQL but for those of version 19,
+// gaining only the two that keep a decline; the rebuilt table takes the
+// new operation.
 #[test]
 fn migrating_to_version_18_keeps_every_event_and_trigger() {
     let dir = tempdir().unwrap();
@@ -566,7 +600,9 @@ fn migrating_to_version_18_keeps_every_event_and_trigger() {
     assert_eq!(history(&db).unwrap(), events, "every event kept as it was");
     let after = triggers(&db);
     for (name, sql) in &before {
-        assert_eq!(after.get(name), Some(sql), "{name} kept with its SQL");
+        if !LIST_COLUMNS.contains(&name.as_str()) {
+            assert_eq!(after.get(name), Some(sql), "{name} kept with its SQL");
+        }
     }
     let added: Vec<&String> = after
         .keys()

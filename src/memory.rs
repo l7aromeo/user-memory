@@ -36,6 +36,7 @@ pub(crate) mod hold;
 mod ids;
 mod in_force;
 mod index;
+mod kept_guard;
 mod line;
 mod links;
 pub(crate) mod matcher;
@@ -211,6 +212,11 @@ pub struct Memory {
     /// a memory matched by its text alone.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub applies_to: Vec<applies_to::AppliesTo>,
+    /// The memory's guard, as its writer gave it: the words that show a
+    /// step breaks it. Empty when no step can show that, and absent while
+    /// nobody has said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Vec<guard::Entry>>,
     #[serde(skip)]
     sequence: i64,
 }

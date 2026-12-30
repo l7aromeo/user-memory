@@ -28,6 +28,7 @@ plain words, see [how it works](how-it-works.md).
 | `superseded_by` | ID of the replacing memory when superseded, otherwise null |
 | `until`, `ended` | The [condition](#conditions) it holds until, if any: a `date`, a `tag` with its `project`, or a `text`; and, once that has ended, when, how and on what evidence |
 | `applies_to` | The [targets](#targets): the commands and paths it is needed at, if any |
+| `guard` | The words that show a step breaks the rule, with example steps; an empty list when no step can show it, and absent while nobody has said. `read` and an export give it, `search` leaves it out |
 | `id`, timestamps | Stable UUID v4 identity and creation/update time |
 
 `content` holds at most 4,000 characters and `context`, `reason` and
@@ -467,12 +468,14 @@ passages are worked out again whenever the memory is indexed.
   Applying from the CLI counts as your confirmation of every explicit memory
   in the file. Conflicts abort by default;
   `keep-store` keeps the store's version and `use-file` takes the file's.
-- Exports are format version 4 and carry each memory's title, its
+- Exports are format version 5 and carry each memory's title, its
   condition (`until`), once that has ended, its end (`ended`: when, how,
-  the evidence and the conversation), and its targets (`applies_to`). An
-  older user-memory refuses a version 4 file rather than drop the targets.
-  Version 2 and 3 files import unchanged, with no targets. A memory whose
-  targets differ from the file's counts as changed. A date
+  the evidence and the conversation), its targets (`applies_to`) and its
+  `guard`. An older user-memory refuses a version 5 file rather than drop
+  the guards. Version 2 to 4 files import unchanged, with no guards, and
+  before version 4 with no targets. A memory whose targets or guard differ
+  from the file's counts as changed. A guard is checked for its shape and
+  size, and kept even where its examples no longer fit. A date
   that has passed imports as it was, leaving the memory out of force. Ends
   merge as a union whatever `on_conflict` says: an end is added where the
   memory, after the import, has the file's condition and no end of its own,

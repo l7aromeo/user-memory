@@ -62,9 +62,9 @@ CREATE TABLE IF NOT EXISTS hold_reset (
     passages INTEGER CHECK(passages >= 0)
 ) WITHOUT ROWID;
 CREATE TRIGGER IF NOT EXISTS memory_use_reset AFTER UPDATE ON memories
-WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at BEGIN
+WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.guard IS NOT OLD.guard OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at BEGIN
     INSERT INTO hold_reset(memory,seq,passages) SELECT NEW.id,
-        CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at THEN clock END,
+        CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.guard IS NOT OLD.guard OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at THEN clock END,
         CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context THEN clock END
     FROM (SELECT coalesce((SELECT seq FROM use_clock WHERE id=1),0) AS clock) WHERE true
     ON CONFLICT(memory) DO UPDATE SET seq=coalesce(excluded.seq,seq),passages=coalesce(excluded.passages,passages);
@@ -560,10 +560,15 @@ mod tests {
         conn.execute("UPDATE use_clock SET seq=9", []).unwrap();
         change("context='In a shared checkout'");
         assert_eq!(resets(&conn, id), Some((Some(9), Some(9))));
+        // A corrected guard has not been run past yet (#371), and its
+        // passages are the content's still.
+        conn.execute("UPDATE use_clock SET seq=11", []).unwrap();
+        change("guard='[]'");
+        assert_eq!(resets(&conn, id), Some((Some(11), Some(9))));
         change("memory_type='preference',category='tooling'");
         assert_eq!(
             resets(&conn, id),
-            Some((Some(9), Some(9))),
+            Some((Some(11), Some(9))),
             "type and category"
         );
     }

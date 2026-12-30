@@ -665,7 +665,7 @@ fn export_and_import_carry_conditions_and_ends() {
         "update", &parser, "--ended", evidence, "--origin", "chat/end",
     ]);
     let (after_end, document) = export(&source, "after.json");
-    assert_eq!(document["format_version"], 4);
+    assert_eq!(document["format_version"], 5);
     let memory = |id: &str| {
         document["memories"]
             .as_array()
