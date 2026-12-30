@@ -579,7 +579,7 @@ fn history_shows_the_targets_an_update_replaced() {
     assert!(last["before"].get("applies_to").is_none(), "{last}");
 }
 
-/// Export writes format 4 with each memory's targets; import adds them,
+/// Export writes format 5 with each memory's targets; import adds them,
 /// counts a file whose targets differ as a change and replaces them, and
 /// undoing that import restores the replaced targets. A format 3 file,
 /// which has none, still imports.
@@ -597,7 +597,7 @@ fn export_and_import_carry_targets() {
     );
     let plain = source.stored("Keep commits small", &[]);
     let document = source.export();
-    assert_eq!(document["format_version"], 4);
+    assert_eq!(document["format_version"], 5);
     let exported = |document: &Value, id: &str| {
         document["memories"]
             .as_array()

@@ -41,8 +41,9 @@ pub fn snapshot_statement(n: i64, kind: &str, name: &str) -> String {
 /// use table, version 14's clock, resets and their trigger, version 13's
 /// views, date index, end records, their triggers and the condition
 /// columns, version 15's kept pairs, version 16's refusals of a replaced
-/// row, version 17's targets and version 18's declines go, and the history
-/// and the change counter get version 11's table and triggers.
+/// row, version 17's targets, version 18's declines and version 19's guards
+/// go, and the history and the change counter get version 11's table and
+/// triggers.
 pub fn back_to_v11(db: &Path) {
     let conn = Connection::open(db).unwrap();
     conn.execute_batch(
@@ -77,6 +78,7 @@ DROP TRIGGER memory_event_forgotten;
 DROP TRIGGER memory_event_origin_removed;
 DROP TRIGGER memory_event_distinct;
 DROP TRIGGER search_changed;
+ALTER TABLE memories DROP COLUMN guard;
 ALTER TABLE memories DROP COLUMN applies_to;
 ALTER TABLE memories DROP COLUMN until_project;
 ALTER TABLE memories DROP COLUMN until_value;

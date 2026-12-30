@@ -27,7 +27,7 @@
 use super::{
     Memory, Scope,
     applies_to::{self, AppliesTo},
-    clean, history, ids,
+    clean, guard, history, ids, kept_guard,
     question::{self, Consent, Outcome, RULES_LISTED},
     read::is_rule as standing,
     schema::{SCHEMA_VERSION, SELECT, connect, row, scratch, write, write_as},
@@ -61,8 +61,8 @@ const FORMAT: &str = "user-memory-export";
 /// `until` and `ended`, so an older binary refuses the file rather than
 /// drop an end and bring an ended permission back into force; version 4
 /// its `applies_to`, so an older binary refuses it rather than drop the
-/// targets.
-const FORMAT_VERSION: u64 = 4;
+/// targets; version 5 its `guard`, for the same reason.
+const FORMAT_VERSION: u64 = 5;
 /// Exports written before titles existed; still imported, because they
 /// are the user's backups, with each title from a map the user approved.
 const TITLELESS_VERSION: u64 = 1;
@@ -72,6 +72,9 @@ const UNCONDITIONED_VERSION: u64 = 2;
 /// Exports written before targets: their memories are matched by their
 /// text, so they import as they are.
 const UNTARGETED_VERSION: u64 = 3;
+/// Exports written before guards: nobody was asked for one, so they
+/// import as they are.
+const UNGUARDED_VERSION: u64 = 4;
 /// Longest file name an agent may use in the exports directory.
 const NAME_LIMIT: usize = 255;
 const ORIGIN_LIMIT: usize = 240;
@@ -191,6 +194,8 @@ struct Entry {
     ended: Option<Ended>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     applies_to: Vec<AppliesTo>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guard: Option<Vec<guard::Entry>>,
 }
 
 /// The end of a memory's tag or text condition, as `memory_ended` holds it.
@@ -209,7 +214,7 @@ impl Entry {
     /// Names of the content-bearing fields that differ from `other`.
     fn differences(&self, other: &Entry) -> Vec<&'static str> {
         let mut fields = Vec::new();
-        let pairs: [(&'static str, bool); 15] = [
+        let pairs: [(&'static str, bool); 16] = [
             ("type", self.memory_type == other.memory_type),
             ("category", self.category == other.category),
             ("title", self.title == other.title),
@@ -225,6 +230,7 @@ impl Entry {
             ("superseded_by", self.superseded_by == other.superseded_by),
             ("until", self.until == other.until),
             ("applies_to", self.applies_to == other.applies_to),
+            ("guard", self.guard == other.guard),
         ];
         for (name, same) in pairs {
             if !same {
@@ -345,6 +351,7 @@ fn entry(
         until: m.until,
         ended: ends.remove(&m.id),
         applies_to: m.applies_to,
+        guard: m.guard,
     }
 }
 
@@ -772,6 +779,18 @@ fn parse_entry(index: usize, value: &Value) -> std::result::Result<(Entry, bool)
         Ok(stored) => stored,
         Err(reason) => return Err(fail(&reason)),
     };
+    // Kept as written, even where its examples no longer settle a reading:
+    // the memory matters more, and the hook leaves out what it can't read.
+    let guard: Option<Vec<guard::Entry>> = match value.get("guard") {
+        None | Some(Value::Null) => None,
+        Some(guard) => match serde_json::from_value(guard.clone()) {
+            Ok(guard) => Some(guard),
+            Err(_) => return Err(fail(kept_guard::SHAPE)),
+        },
+    };
+    if let Some(reason) = guard.as_deref().and_then(kept_guard::too_large) {
+        return Err(fail(&reason));
+    }
     let ended = match value.get("ended") {
         None | Some(Value::Null) => None,
         Some(end) => {
@@ -837,6 +856,7 @@ fn parse_entry(index: usize, value: &Value) -> std::result::Result<(Entry, bool)
         until,
         ended,
         applies_to,
+        guard,
     };
     let changed = timestamps_changed
         || entry.until != given_until
@@ -1152,7 +1172,7 @@ fn import(
         Ordering::Less
             if matches!(
                 version,
-                TITLELESS_VERSION | UNCONDITIONED_VERSION | UNTARGETED_VERSION
+                TITLELESS_VERSION | UNCONDITIONED_VERSION | UNTARGETED_VERSION | UNGUARDED_VERSION
             ) => {}
         Ordering::Less => bail!("Not a user-memory export: unknown format version"),
     }
@@ -1720,7 +1740,7 @@ fn newly_stale(conn: &Connection, before: &HashMap<Uuid, String>) -> Result<Vec<
 fn insert(conn: &Connection, e: &Entry) -> Result<()> {
     let (until_kind, until_value, until_project) = Until::columns(e.until.as_ref());
     conn.execute(
-        "INSERT INTO memories (id,created_at,updated_at,memory_type,category,context,content,reason,scope,project,source,status,evidence,evidence_ids,superseded_by,last_confirmed_at,title,until_kind,until_value,until_project,applies_to) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
+        "INSERT INTO memories (id,created_at,updated_at,memory_type,category,context,content,reason,scope,project,source,status,evidence,evidence_ids,superseded_by,last_confirmed_at,title,until_kind,until_value,until_project,applies_to,guard) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)",
         params![
             e.id.to_string(),
             e.created_at,
@@ -1743,6 +1763,7 @@ fn insert(conn: &Connection, e: &Entry) -> Result<()> {
             until_value,
             until_project,
             applies_to::column(&e.applies_to),
+            kept_guard::column(e.guard.as_deref()),
         ],
     )?;
     Ok(())
@@ -1757,7 +1778,7 @@ fn replace(conn: &Connection, e: &Entry) -> Result<()> {
         params![e.id.to_string(), until_kind, until_value, until_project],
     )?;
     conn.execute(
-        "UPDATE memories SET memory_type=?2,category=?3,context=?4,content=?5,reason=?6,scope=?7,project=?8,source=?9,status=?10,evidence=?11,evidence_ids=?12,superseded_by=?13,created_at=?14,updated_at=?15,last_confirmed_at=?16,title=?17,until_kind=?18,until_value=?19,until_project=?20,applies_to=?21 WHERE id=?1",
+        "UPDATE memories SET memory_type=?2,category=?3,context=?4,content=?5,reason=?6,scope=?7,project=?8,source=?9,status=?10,evidence=?11,evidence_ids=?12,superseded_by=?13,created_at=?14,updated_at=?15,last_confirmed_at=?16,title=?17,until_kind=?18,until_value=?19,until_project=?20,applies_to=?21,guard=?22 WHERE id=?1",
         params![
             e.id.to_string(),
             e.memory_type,
@@ -1780,6 +1801,7 @@ fn replace(conn: &Connection, e: &Entry) -> Result<()> {
             until_value,
             until_project,
             applies_to::column(&e.applies_to),
+            kept_guard::column(e.guard.as_deref()),
         ],
     )?;
     // The file's conversations go in before the others come out: removing
@@ -2755,7 +2777,7 @@ mod tests {
                 "Not a user-memory export",
             ),
             (
-                r#"{"format":"user-memory-export","format_version":5,"memories":[]}"#,
+                r#"{"format":"user-memory-export","format_version":6,"memories":[]}"#,
                 "needs a newer user-memory",
             ),
         ] {

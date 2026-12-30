@@ -541,15 +541,16 @@ impl Drop for Borrowed<'_> {
 /// `memories` as read and search return them: each without its empty
 /// fields (an empty text or list, or a null), which a field left out says
 /// as well and which cost an agent's context about a third of each memory.
-/// Exports keep every field.
+/// Exports keep every field. An empty `guard` stays: it says that no step
+/// can show the rule broken, and none at all that nobody has said.
 fn compact(memories: &[Memory]) -> Result<Value> {
     let mut memories = serde_json::to_value(memories)?;
     for memory in memories.as_array_mut().into_iter().flatten() {
         if let Some(fields) = memory.as_object_mut() {
-            fields.retain(|_, value| match value {
+            fields.retain(|name, value| match value {
                 Value::Null => false,
                 Value::String(text) => !text.is_empty(),
-                Value::Array(items) => !items.is_empty(),
+                Value::Array(items) => !items.is_empty() || name == "guard",
                 _ => true,
             });
         }
@@ -616,9 +617,14 @@ pub fn search(db: &Path, input: &Search) -> Result<Value> {
         .collect();
     // Only the page is read in full. A memory forgotten since it was ranked
     // is left out of the page.
+    // A search leaves out the guards: their examples would lengthen every
+    // hit, and `read` gives them with the memory that is needed.
     let mut memories = Vec::with_capacity(shown.len());
     for id in shown {
-        memories.extend(get(&conn, id)?);
+        memories.extend(get(&conn, id)?.map(|memory| Memory {
+            guard: None,
+            ..memory
+        }));
     }
     let mut shown = compact(&memories)?;
     for (hit, m) in shown.as_array_mut().into_iter().flatten().zip(&memories) {

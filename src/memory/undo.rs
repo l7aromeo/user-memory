@@ -309,7 +309,7 @@ fn plan(tx: &Connection, named: &str, memory: &Touched) -> Result<Option<Plan>> 
 }
 
 /// The memory's fields under their export names, with their columns.
-const FIELDS: [(&str, &str); 14] = [
+const FIELDS: [(&str, &str); 15] = [
     ("type", "memory_type"),
     ("category", "category"),
     ("context", "context"),
@@ -324,6 +324,7 @@ const FIELDS: [(&str, &str); 14] = [
     ("evidence_ids", "evidence_ids"),
     ("superseded_by", "superseded_by"),
     ("applies_to", "applies_to"),
+    ("guard", "guard"),
 ];
 
 /// Gives memory `id` back the values in `before`: its fields, then its

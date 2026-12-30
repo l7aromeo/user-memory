@@ -25,7 +25,7 @@ pub(crate) use word::{Edge, Given};
 
 use find::{Look, Texts};
 use line::{Part, Role};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use word::Wanted;
 
 /// The most entries one guard has. A rule that needs more lists the tools
@@ -38,22 +38,25 @@ pub(crate) const MAX_ENTRIES: usize = 8;
 pub(crate) const MIN_PASSES: usize = 3;
 
 /// One entry of a guard, as the agent writes it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
-pub(crate) struct Entry {
+// An unknown field is refused, never dropped: a misspelled `unless` would
+// make a guard that stops what its writer allowed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
     /// The words that break the rule, in their order.
-    pub(crate) step: String,
+    pub step: String,
     /// Words that make such a step fine; any one of them does.
-    #[serde(default)]
-    pub(crate) unless: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unless: Vec<String>,
     /// Steps that make it fine once taken earlier.
-    #[serde(default)]
-    pub(crate) after: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
     /// Real steps to stop.
-    #[serde(default)]
-    pub(crate) holds: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holds: Vec<String>,
     /// Real steps to let through.
-    #[serde(default)]
-    pub(crate) passes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passes: Vec<String>,
 }
 
 /// A step an agent takes, as words.

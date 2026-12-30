@@ -128,7 +128,103 @@ const STEPS: &[Step] = &[
         check: always,
         apply: to_v18,
     },
+    Step {
+        check: always,
+        apply: to_v19,
+    },
 ];
+
+/// Version 19 gives each memory its guard (#371): `guard`, a JSON list of
+/// entries as the agent wrote them, `[]` when no step can show the rule
+/// broken, and null while nobody has said, as in every migrated memory: an
+/// agent is asked for it when it next reads the rule. The triggers that
+/// list a memory's columns gain it: the history keeps the replaced guard,
+/// a change of it counts as a change for the session hooks, and it starts
+/// a note's hold count again. The keyword index does not hold it: its
+/// words are of steps, not of what the memory says. The SQL is written out
+/// as it was at version 19.
+fn to_v19(conn: &Connection, _: Option<&Titles>) -> Result<()> {
+    conn.execute_batch(
+        "ALTER TABLE memories ADD COLUMN guard TEXT CHECK(guard IS NULL OR (json_valid(guard) AND json_type(guard)='array'));
+DROP TRIGGER memory_event_changed;
+CREATE TRIGGER memory_event_changed AFTER UPDATE ON memories BEGIN
+    UPDATE memory_events SET last_at=CURRENT_TIMESTAMP,count=count+1,
+        origin=coalesce(nullif((SELECT origin FROM memory_writer WHERE id=1),''),origin),
+        client=coalesce((SELECT client FROM memory_writer WHERE id=1),'')
+    WHERE seq=(SELECT max(seq) FROM memory_events WHERE memory_id=NEW.id) AND op='confirm' AND imported IS NULL
+    AND NOT EXISTS (SELECT 1 FROM memory_writer WHERE id=1 AND op='import')
+    AND (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.scope,OLD.project,OLD.source,OLD.status,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard)
+        IS (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.scope,NEW.project,NEW.source,NEW.status,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard)
+    AND (OLD.last_confirmed_at IS NOT NEW.last_confirmed_at OR EXISTS (SELECT 1 FROM memory_writer WHERE id=1 AND op IN ('update','confirm') AND subject=NEW.id));
+    INSERT INTO memory_events(memory_id,op,origin,client,before)
+    SELECT NEW.id,
+        CASE
+            WHEN (SELECT op FROM memory_writer WHERE id=1)='import' THEN 'import'
+            WHEN (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.scope,OLD.project,OLD.source,OLD.status,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard)
+                IS (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.scope,NEW.project,NEW.source,NEW.status,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard) THEN 'confirm'
+            WHEN NEW.status='stale' AND (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.scope,OLD.project,OLD.source,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard)
+                IS (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.scope,NEW.project,NEW.source,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard) THEN 'stale'
+            WHEN NEW.status='superseded' AND OLD.status IS NOT 'superseded' THEN 'supersede'
+            WHEN OLD.status='superseded' AND NEW.status IS NOT 'superseded' THEN 'revive'
+            WHEN (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.source,OLD.status,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard)
+                IS (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.source,NEW.status,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard)
+                AND NOT EXISTS (SELECT 1 FROM memory_writer WHERE id=1 AND op='update' AND subject=NEW.id) THEN 'move'
+            ELSE 'update'
+        END,
+        coalesce((SELECT origin FROM memory_writer WHERE id=1),''),
+        coalesce((SELECT client FROM memory_writer WHERE id=1),''),
+        CASE WHEN (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.scope,OLD.project,OLD.source,OLD.status,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard)
+            IS (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.scope,NEW.project,NEW.source,NEW.status,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard) THEN NULL
+        ELSE json_remove(json_object(
+            'type',OLD.memory_type,'category',OLD.category,'context',OLD.context,'title',OLD.title,
+            'content',OLD.content,'reason',OLD.reason,'scope',OLD.scope,'project',OLD.project,
+            'source',OLD.source,'status',OLD.status,'evidence',OLD.evidence,
+            'evidence_ids',CASE WHEN json_valid(OLD.evidence_ids) THEN json(OLD.evidence_ids) ELSE OLD.evidence_ids END,
+            'superseded_by',OLD.superseded_by,
+            'until',json_object('kind',OLD.until_kind,'value',OLD.until_value,'project',OLD.until_project),
+            'applies_to',CASE WHEN json_valid(OLD.applies_to) THEN json(OLD.applies_to) ELSE OLD.applies_to END,
+            'guard',CASE WHEN json_valid(OLD.guard) THEN json(OLD.guard) ELSE OLD.guard END),
+            CASE WHEN OLD.memory_type IS NEW.memory_type THEN '$.type' ELSE '$._' END,
+            CASE WHEN OLD.category IS NEW.category THEN '$.category' ELSE '$._' END,
+            CASE WHEN OLD.context IS NEW.context THEN '$.context' ELSE '$._' END,
+            CASE WHEN OLD.title IS NEW.title THEN '$.title' ELSE '$._' END,
+            CASE WHEN OLD.content IS NEW.content THEN '$.content' ELSE '$._' END,
+            CASE WHEN OLD.reason IS NEW.reason THEN '$.reason' ELSE '$._' END,
+            CASE WHEN OLD.scope IS NEW.scope THEN '$.scope' ELSE '$._' END,
+            CASE WHEN OLD.project IS NEW.project THEN '$.project' ELSE '$._' END,
+            CASE WHEN OLD.source IS NEW.source THEN '$.source' ELSE '$._' END,
+            CASE WHEN OLD.status IS NEW.status THEN '$.status' ELSE '$._' END,
+            CASE WHEN OLD.evidence IS NEW.evidence THEN '$.evidence' ELSE '$._' END,
+            CASE WHEN OLD.evidence_ids IS NEW.evidence_ids THEN '$.evidence_ids' ELSE '$._' END,
+            CASE WHEN OLD.superseded_by IS NEW.superseded_by THEN '$.superseded_by' ELSE '$._' END,
+            CASE WHEN (OLD.until_kind,OLD.until_value,OLD.until_project) IS (NEW.until_kind,NEW.until_value,NEW.until_project) THEN '$.until' ELSE '$._' END,
+            CASE WHEN OLD.applies_to IS NEW.applies_to THEN '$.applies_to' ELSE '$._' END,
+            CASE WHEN OLD.guard IS NEW.guard THEN '$.guard' ELSE '$._' END)
+        END
+    WHERE (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.scope,OLD.project,OLD.source,OLD.status,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard)
+        IS NOT (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.scope,NEW.project,NEW.source,NEW.status,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard)
+    OR (OLD.last_confirmed_at IS NOT NEW.last_confirmed_at AND EXISTS (SELECT 1 FROM memory_writer WHERE id=1 AND op='import'))
+    OR ((OLD.last_confirmed_at IS NOT NEW.last_confirmed_at OR EXISTS (SELECT 1 FROM memory_writer WHERE id=1 AND op IN ('update','confirm') AND subject=NEW.id))
+        AND NOT EXISTS (SELECT 1 FROM memory_events WHERE seq=(SELECT max(seq) FROM memory_events WHERE memory_id=NEW.id) AND op='confirm' AND imported IS NULL));
+END;
+DROP TRIGGER memory_change_updated;
+CREATE TRIGGER memory_change_updated AFTER UPDATE OF memory_type,category,context,title,content,reason,scope,project,source,status,evidence,evidence_ids,superseded_by,until_kind,until_value,until_project,applies_to,guard ON memories
+WHEN (OLD.memory_type,OLD.category,OLD.context,OLD.title,OLD.content,OLD.reason,OLD.scope,OLD.project,OLD.source,OLD.status,OLD.evidence,OLD.evidence_ids,OLD.superseded_by,OLD.until_kind,OLD.until_value,OLD.until_project,OLD.applies_to,OLD.guard) IS NOT (NEW.memory_type,NEW.category,NEW.context,NEW.title,NEW.content,NEW.reason,NEW.scope,NEW.project,NEW.source,NEW.status,NEW.evidence,NEW.evidence_ids,NEW.superseded_by,NEW.until_kind,NEW.until_value,NEW.until_project,NEW.applies_to,NEW.guard) BEGIN
+    UPDATE store_changes SET last_change=last_change+1 WHERE id=1;
+    INSERT INTO memory_changes(memory_id,change,removed_at) SELECT NEW.id,last_change,NULL FROM store_changes WHERE id=1 ON CONFLICT(memory_id) DO UPDATE SET change=excluded.change,removed_at=excluded.removed_at;
+END;
+DROP TRIGGER memory_use_reset;
+CREATE TRIGGER memory_use_reset AFTER UPDATE ON memories
+WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.guard IS NOT OLD.guard OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at BEGIN
+    INSERT INTO hold_reset(memory,seq,passages) SELECT NEW.id,
+        CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context OR NEW.until_kind IS NOT OLD.until_kind OR NEW.until_value IS NOT OLD.until_value OR NEW.until_project IS NOT OLD.until_project OR NEW.applies_to IS NOT OLD.applies_to OR NEW.guard IS NOT OLD.guard OR NEW.scope IS NOT OLD.scope OR NEW.project IS NOT OLD.project OR NEW.last_confirmed_at IS NOT OLD.last_confirmed_at THEN clock END,
+        CASE WHEN NEW.content IS NOT OLD.content OR NEW.context IS NOT OLD.context THEN clock END
+    FROM (SELECT coalesce((SELECT seq FROM use_clock WHERE id=1),0) AS clock) WHERE true
+    ON CONFLICT(memory) DO UPDATE SET seq=coalesce(excluded.seq,seq),passages=coalesce(excluded.passages,passages);
+END;",
+    )?;
+    Ok(())
+}
 
 /// Version 18 keeps the user's choice that a memory needs no targets
 /// (#326): `memory_no_targets`, cleared when the memory's targets are set,
