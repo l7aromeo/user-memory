@@ -2460,7 +2460,7 @@ fn the_transfer_endpoints_refuse_bad_tokens_foreign_hosts_and_oversized_imports(
         )
     };
     let address = host.address.clone();
-    for path in ["/export", "/import", "/stopped"] {
+    for path in ["/export", "/import", "/stopped", "/question"] {
         assert_eq!(
             raw(&host, &post(path, &address, None, 2), b"{}").0,
             401,

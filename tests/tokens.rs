@@ -740,6 +740,14 @@ fn a_read_only_token_reads_and_searches_but_changes_nothing() {
     let answer = host.send("POST", "/import", &reader_token, "{}");
     assert_eq!(answer.status, 403);
     assert_eq!(answer.body, refusal);
+    // Its call would be refused, so its user is asked nothing.
+    let asked = json!({"tool":"record","arguments":record_args("Prefer spaces")}).to_string();
+    for (token, asks) in [(SHARED, true), (&reader_token, false)] {
+        let answer = host.send("POST", "/question", token, &asked);
+        assert_eq!(answer.status, 200, "{}", answer.body);
+        let answer: Value = serde_json::from_str(&answer.body).unwrap();
+        assert_eq!(answer["question"].is_object(), asks, "{answer}");
+    }
     // And through the CLI: export and search work, record and import don't.
     let file = host.root.path().join("reader.token");
     let run = |args: &[&str]| {

@@ -980,6 +980,12 @@ fn where_the_hook_saw_that_codex_shows_nothing_no_question_is_sent() {
             "{reason}"
         );
         input["user_confirmed"] = json!(true);
+        // What the hook saw holds for the call it saw, not for other words.
+        hook("d", "bypassPermissions", &input);
+        let mut other = rule("Sign every commit");
+        other["user_confirmed"] = json!(true);
+        let message = app.call_as(json!({"callId":"d"}), "record", &other);
+        assert!(App::question(&message).is_some(), "{message}");
         hook("c", "bypassPermissions", &input);
         let reply = app.call_as(json!({"callId":"c"}), "record", &input);
         assert_eq!(said(&reply["result"])["stored"], true, "{reply}");
