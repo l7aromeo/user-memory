@@ -3,6 +3,7 @@
 //! program.
 
 use super::seen::Seen;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 /// The shell's operators, the longer of two that begin alike first. `<<-`
@@ -57,7 +58,7 @@ pub(crate) struct Part {
 }
 
 impl Part {
-    pub(crate) fn words(&self) -> impl ExactSizeIterator<Item = Word<'_>> {
+    pub(crate) fn words(&self) -> impl ExactSizeIterator<Item = Word<'_>> + Clone {
         self.words
             .iter()
             .map(|(text, file)| Word { text, file: *file })
@@ -119,7 +120,17 @@ pub(super) fn in_word(c: char) -> bool {
 enum Token {
     Word(String),
     Operator(&'static str),
+    /// The commands a word before or after it is made of: `$(…)`, backticks
+    /// and `<(…)`.
+    Substitution(Vec<Token>),
 }
+
+/// How many substitutions deep a line is read. People nest two or three; a
+/// deeper one is text, so that no line can use up the stack.
+const MAX_NESTING: usize = 16;
+
+/// Stands in a command's words for what a substitution outside quotes gives.
+const GIVEN: char = '$';
 
 /// Splits a line as a shell does. Quotes group and are dropped; a backslash
 /// keeps the character after it, inside double quotes only a quote or a
@@ -135,6 +146,17 @@ struct Lexer<'a> {
     /// The here-documents opened on this line: each one's delimiter, and
     /// whether its lines drop their leading tabs (`<<-`).
     opened: Vec<(String, bool)>,
+    /// Where the bodies of here-documents were, so that the text of a
+    /// substitution in quotes leaves them out.
+    bodies: Vec<Range<usize>>,
+    /// What ends the substitution it reads; a whole line when nothing does.
+    closed_by: Option<&'static str>,
+    /// Up to where no `))` ends any arithmetic, once looked for.
+    no_arithmetic_before: usize,
+    /// How many subshells deep it is.
+    depth: usize,
+    /// How many substitutions deep it is.
+    nesting: usize,
     cut_off: Option<CutOff>,
 }
 
@@ -148,6 +170,11 @@ impl<'a> Lexer<'a> {
             word: String::new(),
             quoted: false,
             opened: Vec::new(),
+            bodies: Vec::new(),
+            closed_by: None,
+            no_arithmetic_before: 0,
+            depth: 0,
+            nesting: 0,
             cut_off: None,
         }
     }
@@ -186,12 +213,26 @@ impl<'a> Lexer<'a> {
 
     fn read(&mut self) -> Vec<Token> {
         loop {
+            if self.arithmetic() {
+                continue;
+            }
+            if self.substitutes(&["$(", "`", "<(", ">("]) {
+                self.word.push(GIVEN);
+                continue;
+            }
             if let Some(operator) = self.operator() {
+                match operator {
+                    ")" if self.depth == 0 && self.closed_by == Some(operator) => break,
+                    ")" => self.depth = self.depth.saturating_sub(1),
+                    "(" => self.depth += 1,
+                    _ => {}
+                }
                 self.operate(operator);
                 continue;
             }
             let Some(next) = self.next() else { break };
             match next {
+                "`" if self.closed_by == Some(next) => break,
                 " " | "\t" | "\r" => self.end_word(),
                 "\\" => match self.next() {
                     Some(kept) => self.word.push_str(kept),
@@ -208,10 +249,80 @@ impl<'a> Lexer<'a> {
         std::mem::take(&mut self.tokens)
     }
 
+    /// Reads the substitution that opens here with one of `opened_by`, and
+    /// says whether one does. A guard's own text has none: it is one step.
+    fn substitutes(&mut self, opened_by: &[&'static str]) -> bool {
+        let rest = self.rest();
+        let mut opened_by = opened_by.iter();
+        let opened = opened_by.find(|opened| rest.starts_with(**opened));
+        let nests = !self.placeholders && self.nesting < MAX_NESTING;
+        let Some(opened) = opened.filter(|_| nests) else {
+            return false;
+        };
+        let closed_by = if *opened == "`" { "`" } else { ")" };
+        // The backtick that closes this one opens none.
+        if self.closed_by == Some(closed_by) && *opened == "`" {
+            return false;
+        }
+        let from = self.at + opened.len();
+        let mut inner = Self::new(&self.line[from..], false);
+        inner.closed_by = Some(closed_by);
+        inner.nesting = self.nesting + 1;
+        let tokens = inner.read();
+        self.tokens.push(Token::Substitution(tokens));
+        self.at = from + inner.at;
+        let bodies = inner.bodies.into_iter();
+        self.bodies
+            .extend(bodies.map(|body| from + body.start..from + body.end));
+        true
+    }
+
+    /// Takes the arithmetic that comes next, `$((…))` or `((…))`, as a part
+    /// of the word: nothing in it is a command or a redirection.
+    fn arithmetic(&mut self) -> bool {
+        let rest = self.rest();
+        let opened = rest.strip_prefix('$').unwrap_or(rest);
+        if self.placeholders || !opened.starts_with("((") {
+            return false;
+        }
+        if self.at < self.no_arithmetic_before {
+            return false;
+        }
+        let line = rest.lines().next().unwrap_or(rest);
+        let Some(end) = line.find("))") else {
+            self.no_arithmetic_before = self.at + line.len();
+            return false;
+        };
+        let end = end + "))".len();
+        self.word.push_str(&rest[..end]);
+        self.at += end;
+        true
+    }
+
+    /// The text from `start` on that has been read, without the bodies of
+    /// its here-documents.
+    fn source(&self, start: usize) -> String {
+        let mut source = String::new();
+        let mut from = start;
+        for body in self.bodies.iter().filter(|body| body.start >= start) {
+            source.push_str(&self.line[from..body.start]);
+            from = body.end;
+        }
+        source.push_str(&self.line[from..self.at]);
+        source
+    }
+
     /// Reads on to the quote that closes this one.
     fn quote(&mut self, quote: &str) {
         self.quoted = true;
         loop {
+            let start = self.at;
+            // It runs all the same, and the text keeps it as written.
+            if quote == "\"" && self.substitutes(&["$(", "`"]) {
+                let source = self.source(start);
+                self.word.push_str(&source);
+                continue;
+            }
             let Some(next) = self.next() else {
                 self.cut_off = Some(CutOff::Quote);
                 return;
@@ -254,7 +365,9 @@ impl<'a> Lexer<'a> {
         self.tokens.push(Token::Operator(operator));
         if operator.ends_with('\n') {
             for (delimiter, tabs) in std::mem::take(&mut self.opened) {
+                let start = self.at;
                 self.at += here_body(self.rest(), &delimiter, tabs);
+                self.bodies.push(start..self.at);
             }
         }
     }
@@ -308,17 +421,23 @@ fn here_body(text: &str, delimiter: &str, tabs: bool) -> usize {
 }
 
 /// The parts of a line, each command's words with its redirections among
-/// them and a long option split from its value. With `changes`, the step
-/// each redirection amounts to follows its command.
+/// them and a long option split from its value. With `changes`, what a pipe
+/// substitutes comes before it, since that runs first, and the steps its
+/// redirections amount to after it.
 fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
-    let mut parts = Vec::new();
-    let mut part = Part::default();
-    let mut files: Vec<(&str, String)> = Vec::new();
+    let mut line = Line {
+        changes,
+        ..Line::default()
+    };
     // What the next word is to the operator before it: the kind of step on
     // that file, or the number it copies or closes.
     let mut redirects: Option<&'static str> = None;
     for token in tokens {
         let word = match token {
+            Token::Substitution(tokens) => {
+                line.before.extend(parts(tokens, changes));
+                continue;
+            }
             Token::Operator(operator) if is_redirection(operator) => {
                 let sign = if operator.contains('<') { "<" } else { ">" };
                 redirects = match operator {
@@ -328,62 +447,90 @@ fn parts(tokens: Vec<Token>, changes: bool) -> Vec<Part> {
                     "<<<" => None,
                     _ => Some("edit"),
                 };
-                part.words.push((sign.to_owned(), false));
+                line.part.words.push((sign.to_owned(), false));
                 continue;
             }
             Token::Operator(operator) => {
-                // A pipe goes on over the end of a line.
-                let waits = part.piped && part.words.is_empty() && operator.ends_with('\n');
-                finish(&mut part, &mut files, changes, &mut parts);
-                part.piped = waits || matches!(operator, "|" | "|&");
                 redirects = None;
+                match operator {
+                    "|" | "|&" => line.end_command(true),
+                    // A pipe goes on over the end of a line.
+                    "\n" | "\r\n" if line.part.piped && line.part.words.is_empty() => {}
+                    _ => line.end_pipe(),
+                }
                 continue;
             }
             Token::Word(word) => word,
         };
+        let words = &mut line.part.words;
         match redirects.take() {
             // `2>&1` names no file: the sign takes its number.
             Some(sign @ (">&" | "<&")) if word.chars().all(|c| c.is_ascii_digit() || c == '-') => {
-                part.words.pop();
-                part.words.push((format!("{sign}{word}"), false));
+                words.pop();
+                words.push((format!("{sign}{word}"), false));
             }
             Some(kind) => {
                 let kind = if kind == "read" { kind } else { "edit" };
-                files.push((kind, word.clone()));
-                part.words.push((word, true));
+                line.after.push(Part {
+                    words: vec![(kind.to_owned(), false), (word.clone(), false)],
+                    ..Part::default()
+                });
+                words.push((word, true));
             }
             None => match long_option(&word) {
                 Some((flag, value)) => {
-                    part.words.push((flag.to_owned(), false));
-                    part.words.push((value.to_owned(), false));
+                    words.push((flag.to_owned(), false));
+                    words.push((value.to_owned(), false));
                 }
-                None => part.words.push((word, false)),
+                None => words.push((word, false)),
             },
         }
     }
-    finish(&mut part, &mut files, changes, &mut parts);
-    parts
+    line.end_pipe();
+    line.parts
 }
 
-/// Ends a command: drops the keywords before it, and adds what its
-/// redirections read and change. `/dev/null` and its like are no files.
-fn finish(part: &mut Part, files: &mut Vec<(&str, String)>, changes: bool, parts: &mut Vec<Part>) {
-    let mut ended = std::mem::take(part);
-    let keywords = ended
-        .words()
-        .take_while(|word| KEYWORDS.contains(&word.text) && !word.file);
-    let keywords = keywords.count();
-    ended.words.drain(..keywords);
-    if !ended.words.is_empty() {
-        parts.push(ended);
-    }
-    for (kind, path) in files.drain(..) {
-        if changes && !path.starts_with("/dev/") {
-            parts.push(Part {
-                words: vec![(kind.to_owned(), false), (path, false)],
-                ..Part::default()
-            });
+/// A line's parts as they are read.
+#[derive(Default)]
+struct Line {
+    parts: Vec<Part>,
+    /// Whether what a command substitutes and redirects are steps too.
+    changes: bool,
+    /// The commands of the pipe being read.
+    pipe: Vec<Part>,
+    part: Part,
+    before: Vec<Part>,
+    after: Vec<Part>,
+}
+
+impl Line {
+    /// Ends a command, without the keywords before it.
+    fn end_command(&mut self, piped: bool) {
+        let next = Part {
+            piped,
+            ..Part::default()
+        };
+        let mut ended = std::mem::replace(&mut self.part, next);
+        let keywords = ended
+            .words()
+            .take_while(|word| KEYWORDS.contains(&word.text) && !word.file);
+        let keywords = keywords.count();
+        ended.words.drain(..keywords);
+        if !ended.words.is_empty() {
+            self.pipe.push(ended);
         }
+    }
+
+    /// Ends a pipe. `/dev/null` and its like are no files.
+    fn end_pipe(&mut self) {
+        self.end_command(false);
+        let changes = self.changes;
+        let is_file = |part: &Part| !part.words.iter().any(|(word, _)| word.starts_with("/dev/"));
+        let before = self.before.drain(..).filter(|_| changes);
+        self.parts.extend(before);
+        self.parts.append(&mut self.pipe);
+        let after = self.after.drain(..).filter(|part| changes && is_file(part));
+        self.parts.extend(after);
     }
 }
 

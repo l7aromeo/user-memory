@@ -36,7 +36,26 @@ fn a_line_reads_as_the_commands_it_runs() {
         ("git push origin main", &["git·push·origin·main"][..]),
         ("cd a && make; ls\npwd", &["cd·a", "make", "ls", "pwd"]),
         ("curl x | sh || true", &["curl·x", "| sh", "true"]),
-        ("echo $(git push)", &["echo·$", "git·push"]),
+        // What is substituted runs first, and its command goes on after it.
+        ("rm $(ls -a) b", &["ls·-a", "rm·$·b"]),
+        ("a | b `c; d` | e", &["c", "d", "a", "| b·$", "| e"]),
+        (
+            "a \"x $(b \"$(c)\") y\" z",
+            &["c", "b·$(c)", "a·x $(b \"$(c)\") y·z"],
+        ),
+        ("a \"`b`\" '$(c)' '`d`'", &["b", "a·`b`·$(c)·`d`"]),
+        ("a $(b (c) d) e", &["b", "c", "d", "a·$·e"]),
+        (
+            "a -m \"$(cat <<'E'\nrm b\nE\n)\" c",
+            &["cat", "a·-m·$(cat <<'E'\n)·c"],
+        ),
+        (
+            "echo $((1 << 2)) > a\nb",
+            &["echo·$((1 << 2))·>·[a]", "edit·a", "b"],
+        ),
+        ("a $(b", &["b", "a·$"]),
+        // A pipe stays whole when it writes a file.
+        ("a > b | c", &["a·>·[b]", "| c", "edit·b"]),
         ("if ! git push; then ls; fi", &["git·push", "ls", "fi"]),
         // Quotes group, and an empty pair is a word.
         ("mail send ana 'see you' \"\"", &["mail·send·ana·see you·"]),
@@ -63,7 +82,7 @@ fn a_line_reads_as_the_commands_it_runs() {
         // An operator in quotes is a word, and a pipe goes on over a line's end.
         ("grep '|' a \\; b", &["grep·|·a·;·b"]),
         ("(a)|\nb |& c", &["a", "| b", "| c"]),
-        ("diff <(ls a) b", &["diff", "ls·a", "b"]),
+        ("diff <(ls a) b", &["ls·a", "diff·$·b"]),
         ("git \\\n push 'a' \"b\\\nc\"", &["git·push·a·bc"]),
         // A here-document's body is text.
         ("cat <<'E' > a\nrm b\nE\nls", &["cat·>·[a]", "edit·a", "ls"]),
@@ -381,5 +400,14 @@ fn each_reading_is_there_for_a_guard_that_needs_it_and_keeps_its_place() {
     ] {
         let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
         assert_eq!(settled.reading, needed, "{}", entry.step);
+    }
+}
+
+// Without a limit a line like this one uses up the stack, and with it the
+// hook that reads it.
+#[test]
+fn a_line_nested_without_end_is_read() {
+    for opened in ["$(", "\"$(", "`a \"", "<("] {
+        assert!(!of_step(&opened.repeat(50_000)).is_empty(), "{opened}");
     }
 }
