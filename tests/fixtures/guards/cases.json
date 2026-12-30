@@ -59,6 +59,9 @@
     {"name": "a name beside letters written without spaces", "step": "send prod", "holds": ["mail send \"see prod\""], "passes": ["mail send hi"], "breaks": ["mail send 请重启prod服务器"], "fine": ["mail send 请重启prod2服务器", "mail send preprod服务器"]},
     {"name": "Thai and Japanese", "step": "send ลบ", "holds": ["send \"ลบ ไฟล์\""], "passes": ["send ดู"], "breaks": ["send กรุณาลบไฟล์นี้"], "fine": ["send ลืม"]},
     {"name": "Japanese, in kana and kanji", "step": "send 削除", "holds": ["send 削除"], "passes": ["send 確認"], "breaks": ["send ファイルを削除してください"], "fine": ["send ファイルを消してください"]},
-    {"name": "Korean, which has spaces", "step": "send 문서", "holds": ["send \"문서 a\""], "passes": ["send a"], "breaks": ["send \"새 문서, b\""], "fine": ["send \"문서함 a\""]}
+    {"name": "Korean, which has spaces", "step": "send 문서", "holds": ["send \"문서 a\""], "passes": ["send a"], "breaks": ["send \"새 문서, b\""], "fine": ["send \"문서함 a\""]},
+    {"name": "an accent written as a sign of its own", "step": "edit résumé.md", "holds": ["edit résumé.md"], "passes": ["edit cv.md", "edit resume.md"], "breaks": ["edit résumé.md", "edit \"a/résumé.md\""], "fine": ["edit résume.md"]},
+    {"name": "an accent in the guard written as a sign of its own", "step": "send résumé", "holds": ["send \"my résumé\""], "passes": ["send hi"], "breaks": ["send \"the résumé\"", "send <<E\nrésumé\nE"], "fine": ["send \"a resume\""]},
+    {"name": "an accent in what makes a step fine", "step": "send mail", "unless": ["café"], "holds": ["send mail b"], "passes": ["send mail a café"], "breaks": ["send mail cafe"], "fine": ["send mail café"]}
   ]
 }
