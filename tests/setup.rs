@@ -822,7 +822,7 @@ fn hook_set(
     let pre = if client == "codex" {
         "*"
     } else {
-        "Bash|PowerShell|Monitor|Agent|Task|SendMessage"
+        "^(Bash|PowerShell|Monitor|Agent|Task|SendMessage|mcp__.+__(record|update|forget|import))$"
     };
     let mut set = vec![
         (
