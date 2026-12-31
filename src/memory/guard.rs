@@ -33,6 +33,13 @@ use word::Wanted;
 /// around one thing, which one entry names better.
 pub(crate) const MAX_ENTRIES: usize = 8;
 
+/// The most groups a command's texts are judged in, each as one text. Every
+/// group reads the whole command: 2,000 texts one by one take 0.2 s, and in
+/// 16 groups 3 ms, which a hook may add to a step. People put a handful of
+/// texts in a command; past 16 with a guard's words, one that is fine can
+/// hide a break in its group.
+const MAX_TEXTS: usize = 16;
+
 /// The fewest different steps an entry says the rule allows. With one, a
 /// rule about the speaker's volume was guarded with `set_volume` alone,
 /// which stopped the television too.
@@ -210,21 +217,21 @@ impl Settled {
                     return false;
                 };
                 let texts = match span {
-                    [part] if !self.apart => self.texts.places_in(part),
+                    [part] if !self.apart => self.texts.places_in(part, &wanted[0]),
                     _ => Vec::new(),
                 };
-                // One text is all there is to look at.
-                if texts.len() < 2 || judge(Shown::None).is_some() {
+                if texts.is_empty() || judge(Shown::None).is_some() {
                     return whole;
                 }
-                let each = texts.into_iter();
-                let each: Vec<bool> = each.filter_map(|at| judge(Shown::One(at))).collect();
+                let mut held = false;
+                let mut groups = texts.chunks(texts.len().div_ceil(MAX_TEXTS));
+                let breaks = groups.any(|group| {
+                    let judged = judge(Shown::Between(group[0], group[group.len() - 1]));
+                    held |= judged.is_some();
+                    judged == Some(true)
+                });
                 // The words may also stand in several texts together.
-                if each.is_empty() {
-                    whole
-                } else {
-                    each.contains(&true)
-                }
+                breaks || !held && whole
             })
     }
 

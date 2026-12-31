@@ -53,7 +53,7 @@ impl Texts {
             let hidden = match shown {
                 Shown::All => false,
                 Shown::None => true,
-                Shown::One(shown) => at != shown,
+                Shown::Between(first, last) => !(first..=last).contains(&at),
             };
             if hidden && is_text(word.text) {
                 word.text = "";
@@ -62,11 +62,16 @@ impl Texts {
         words
     }
 
-    /// Where the texts a command carries stand among its words.
-    pub(super) fn places_in(self, part: &Part) -> Vec<usize> {
+    /// Where the texts that hold one of the words `wanted` stand among those
+    /// of the command. Any other text adds nothing to its own words.
+    pub(super) fn places_in(self, part: &Part, wanted: &[Wanted]) -> Vec<usize> {
+        let holds = |word: Word<'_>| {
+            let mut wanted = wanted.iter();
+            wanted.any(|wanted| wanted.takes(word, &mut Given::default(), Edge::Dot, true))
+        };
         let words = self.words_of(part, Shown::All).into_iter().enumerate();
         words
-            .filter(|(_, word)| is_text(word.text))
+            .filter(|&(_, word)| is_text(word.text) && holds(word))
             .map(|(at, _)| at)
             .collect()
     }
@@ -78,8 +83,8 @@ impl Texts {
 pub(super) enum Shown {
     All,
     None,
-    /// The one at this place among its words.
-    One(usize),
+    /// Those from the first of these places among its words to the last.
+    Between(usize, usize),
 }
 
 /// What a command gives the placeholders of `wanted`, when it holds its

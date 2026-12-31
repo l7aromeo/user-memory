@@ -503,6 +503,44 @@ fn an_unless_counts_in_the_text_the_words_are_in() {
     }
 }
 
+/// Texts are judged one by one while they are few, and never more often than
+/// a hook has time for: past that a break among fine ones may get through,
+/// but no fine command is held for their number.
+#[test]
+fn many_texts_are_judged_in_groups() {
+    let entry = entry(
+        "DELETE FROM",
+        &["WHERE"],
+        &["psql -c 'DELETE FROM a'"],
+        &[
+            "psql -c 'DELETE FROM a WHERE b = 1'",
+            "psql -c 'SELECT 1'",
+            "psql -l",
+        ],
+    );
+    let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+    let command = |fine: usize, last: &str| {
+        let fine = "-c 'DELETE FROM a WHERE b = 1' ".repeat(fine);
+        Step::read(&format!("psql -c 'SELECT 1' {fine} -c '{last}'"))
+    };
+    // The second of 16 texts is judged alone, and of 17 with the first.
+    for (texts, held) in [(MAX_TEXTS, true), (MAX_TEXTS + 1, false)] {
+        let fine = "-c 'DELETE FROM a WHERE b = 1' ";
+        let line = format!("psql {fine} -c 'DELETE FROM a' {}", fine.repeat(texts - 2));
+        assert_eq!(settled.breaks(&Step::read(&line), &[]), held, "{texts}");
+    }
+    for texts in [MAX_TEXTS, 10 * MAX_TEXTS] {
+        assert!(!settled.breaks(&command(texts, "DELETE FROM a WHERE b = 2"), &[]));
+        assert!(!settled.breaks(&command(texts, "SELECT 1"), &[]));
+    }
+    let breaks = "-c 'DELETE FROM a' ".repeat(10 * MAX_TEXTS);
+    assert!(settled.breaks(&Step::read(&format!("psql {breaks}")), &[]));
+    // Every text of a group counts, not only its first.
+    let pairs = "-c 'DELETE it' -c 'DELETE FROM a' ".repeat(MAX_TEXTS);
+    let line = format!("psql {pairs} -c 'SELECT 1 WHERE b = 1'");
+    assert!(settled.breaks(&Step::read(&line), &[]));
+}
+
 /// Where an allowed example shows it, a word in another text of the command
 /// makes the step fine too: a mail's closing for its subject.
 #[test]
@@ -540,7 +578,7 @@ fn an_unless_counts_in_any_text_for_a_commands_own_words() {
         ],
     );
     let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
-    let both = "mail send ana -s 'Final offer' -b 'Kind regards, L'";
+    let both = "mail send ana -s 'The mail you asked for' -b 'Kind regards, L'";
     assert!(!settled.breaks(&Step::read(both), &[]));
 }
 
@@ -587,6 +625,10 @@ fn a_placeholder_names_a_word_of_a_text() {
         "pg_dump -t users shop && psql shop -c 'DROP TABLE orders'"
     ));
     assert!(!breaks("psql shop -c 'DROP TABLE'"), "it names no table");
+    // Nor does it name the next text.
+    assert!(!breaks(
+        "pg_dump -t orders shop && psql shop -c 'SELECT 1; DROP TABLE' -c 'DROP TABLE orders'"
+    ));
 }
 
 // Without a limit a line like this one uses up the stack, and with it the
