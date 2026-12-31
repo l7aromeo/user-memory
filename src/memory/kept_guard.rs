@@ -8,6 +8,7 @@
 //! asked for again.
 
 use super::guard::{self, Entry, MAX_ENTRIES, Step};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::str::FromStr;
 
@@ -159,8 +160,26 @@ pub(super) fn column(guard: Option<&[Entry]>) -> Option<String> {
 /// reader of the store goes through here, a rule is worth more than its
 /// guard, and an export must hold nothing that an import refuses.
 pub(super) fn from_column(text: Option<&str>) -> Option<Vec<Entry>> {
-    text.and_then(|text| serde_json::from_str::<Vec<Entry>>(text).ok())
-        .filter(|guard| too_large(guard).is_none())
+    text.and_then(|text| judged(text).ok())
+}
+
+/// The guard in `text`, or why it is none.
+fn judged(text: &str) -> Result<Vec<Entry>, String> {
+    let guard: Vec<Entry> =
+        serde_json::from_str(text).map_err(|_| "it isn't a list of guard entries".to_owned())?;
+    too_large(&guard).map_or(Ok(guard), Err)
+}
+
+/// The memories in force whose guard counts as none ([`from_column`]): the
+/// id of each and what is wrong with its guard.
+pub fn unusable_guards(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut kept = conn.prepare("SELECT id,guard FROM live_memories WHERE guard IS NOT NULL")?;
+    let rows = kept.query_map([], |r| Ok((r.get(0)?, r.get::<_, String>(1)?)))?;
+    let unusable = rows.filter_map(|row| match row {
+        Ok((id, guard)) => judged(&guard).err().map(|why| Ok((id, why))),
+        Err(error) => Some(Err(error)),
+    });
+    unusable.collect()
 }
 
 #[cfg(test)]

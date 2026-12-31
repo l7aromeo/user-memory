@@ -69,6 +69,7 @@ pub(crate) use history::{end as end_writer, note as note_writer};
 pub use ids::MemoryRef;
 pub(crate) use index::passages::WINDOWS_RESERVED;
 pub use index::{outdated as search_index_outdated, reindex};
+pub use kept_guard::unusable_guards;
 pub use links::{Link, link};
 pub use migrate::{Migration, check_migration, migrate};
 pub use overview::{

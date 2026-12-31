@@ -96,6 +96,15 @@ impl Store {
         read["memories"][0].get("guard").cloned()
     }
 
+    /// What doctor says of the store alone, as in the server's container,
+    /// where nothing else is installed.
+    fn doctor(&self) -> String {
+        let out = self.run(&["doctor"]);
+        [out.stdout, out.stderr]
+            .map(|text| String::from_utf8(text).unwrap())
+            .concat()
+    }
+
     fn history(&self, id: &str) -> Vec<Value> {
         self.value(&["history", id])["memories"][0]["history"]
             .as_array()
@@ -284,7 +293,8 @@ fn an_imported_guard_is_checked_for_its_shape_alone() {
 /// Another program may write the column, and the store checks only that it
 /// is a list. A guard nobody can read, or that is larger than one may be,
 /// costs the guard: the memory and every other one stay readable, what an
-/// export holds an import takes, and the next guard replaces it.
+/// export holds an import takes, doctor names the memory and what is wrong,
+/// and the next guard replaces it.
 #[test]
 fn an_unreadable_guard_costs_no_memory() {
     let s = Store::new();
@@ -293,7 +303,15 @@ fn an_unreadable_guard_costs_no_memory() {
     let many = json!(vec![json!({"step": "crm delete"}); 9]).to_string();
     let long = json!([{"step": "crm delete", "holds": ["x".repeat(8_001)]}]).to_string();
     let later = r#"[{"step":"crm delete","later":true}]"#;
-    for bad in ["[1]", later, &many, &long] {
+    for (bad, why) in [
+        ("[1]", "it isn't a list of guard entries"),
+        (later, "it isn't a list of guard entries"),
+        (&many, "guard has 9 entries, and at most 8 are kept"),
+        (
+            &long,
+            "guard has 8011 characters, and at most 8000 are kept",
+        ),
+    ] {
         Connection::open(&s.db)
             .unwrap()
             .execute("UPDATE memories SET guard=?2 WHERE id=?1", [&id, bad])
@@ -305,11 +323,14 @@ fn an_unreadable_guard_costs_no_memory() {
             assert!(out.status.success(), "{args:?} with {bad}: {out:?}");
         }
         s.value(&["update", &id, "--reason", "Their invoices go with them"]);
+        let named = format!("Action needed: Guards: the guard of memory {id} can't be used ({why}");
+        assert!(s.doctor().contains(&named), "{bad}: {}", s.doctor());
         let export = s.export();
         let elsewhere = Store::new().import("all.json", &export);
         assert_eq!(elsewhere["added"]["confirmed"], 2, "{bad}: {elsewhere}");
         s.import("guard.json", &with_guard(&export, &id, Some(&crm())));
         assert_eq!(s.guard(&id), Some(crm()), "{bad}");
+        assert!(!s.doctor().contains("Guards:"), "{}", s.doctor());
     }
 }
 
