@@ -361,7 +361,11 @@ fn each_reading_is_there_for_a_guard_that_needs_it_and_keeps_its_place() {
             first,
             ..plain
         },
-        Reading { quoted, ..plain },
+        Reading {
+            quoted,
+            quoted_clears,
+            ..plain
+        },
     ];
     let star = |reading: Reading| Reading {
         star: true,
@@ -461,6 +465,170 @@ fn each_reading_is_there_for_a_guard_that_needs_it_and_keeps_its_place() {
         let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
         assert_eq!(settled.reading, needed, "{}", entry.step);
     }
+}
+
+/// A text a command carries is judged by itself: what makes one fine stands
+/// in it, and another text beside it changes nothing.
+#[test]
+fn an_unless_counts_in_the_text_the_words_are_in() {
+    let hold = "psql shop -c 'DELETE FROM orders'";
+    let fine = [
+        "psql shop -c 'DELETE FROM orders WHERE id = 7'",
+        "psql shop -c 'SELECT * FROM orders'",
+        "psql -l",
+    ];
+    for (step, unless) in [
+        ("DELETE FROM", "WHERE"),
+        ("DELETE", "WHERE"),
+        ("DELETE FROM <table>", "WHERE"),
+        ("psql DELETE FROM", "WHERE"),
+        ("psql DELETE FROM", "WHERE <any>"),
+        ("psql DELETE FROM <table>", "WHERE <any> = <value>"),
+    ] {
+        let entry = entry(step, &[unless], &[hold], &fine);
+        let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+        let breaks = |step: &str| settled.breaks(&Step::read(step), &[]);
+        for held in [
+            "psql -h db1 -c \"delete from users;\"",
+            "psql a -c 'DELETE FROM b' -c 'SELECT 1 WHERE c = 2'",
+            "psql a -c 'SELECT 1 WHERE c = 2' -c 'DELETE FROM b'",
+            "psql a -c 'DELETE FROM b WHERE c = 2' -c 'DELETE FROM b'",
+        ] {
+            assert!(breaks(held), "`{step}` unless `{unless}`: {held}");
+        }
+        assert!(
+            !breaks("psql a -c 'DELETE FROM b WHERE c = 2' -c 'DELETE FROM b WHERE c = 3'"),
+            "`{step}` unless `{unless}`"
+        );
+    }
+}
+
+/// Texts are judged one by one while they are few, and never more often than
+/// a hook has time for: past that a break among fine ones may get through,
+/// but no fine command is held for their number.
+#[test]
+fn many_texts_are_judged_in_groups() {
+    let entry = entry(
+        "DELETE FROM",
+        &["WHERE"],
+        &["psql -c 'DELETE FROM a'"],
+        &[
+            "psql -c 'DELETE FROM a WHERE b = 1'",
+            "psql -c 'SELECT 1'",
+            "psql -l",
+        ],
+    );
+    let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+    let command = |fine: usize, last: &str| {
+        let fine = "-c 'DELETE FROM a WHERE b = 1' ".repeat(fine);
+        Step::read(&format!("psql -c 'SELECT 1' {fine} -c '{last}'"))
+    };
+    // The second of 16 texts is judged alone, and of 17 with the first.
+    for (texts, held) in [(MAX_TEXTS, true), (MAX_TEXTS + 1, false)] {
+        let fine = "-c 'DELETE FROM a WHERE b = 1' ";
+        let line = format!("psql {fine} -c 'DELETE FROM a' {}", fine.repeat(texts - 2));
+        assert_eq!(settled.breaks(&Step::read(&line), &[]), held, "{texts}");
+    }
+    for texts in [MAX_TEXTS, 10 * MAX_TEXTS] {
+        assert!(!settled.breaks(&command(texts, "DELETE FROM a WHERE b = 2"), &[]));
+        assert!(!settled.breaks(&command(texts, "SELECT 1"), &[]));
+    }
+    let breaks = "-c 'DELETE FROM a' ".repeat(10 * MAX_TEXTS);
+    assert!(settled.breaks(&Step::read(&format!("psql {breaks}")), &[]));
+    // Every text of a group counts, not only its first.
+    let pairs = "-c 'DELETE it' -c 'DELETE FROM a' ".repeat(MAX_TEXTS);
+    let line = format!("psql {pairs} -c 'SELECT 1 WHERE b = 1'");
+    assert!(settled.breaks(&Step::read(&line), &[]));
+}
+
+/// Where an allowed example shows it, a word in another text of the command
+/// makes the step fine too: a mail's closing for its subject.
+#[test]
+fn an_unless_counts_in_another_text_when_an_example_shows_it() {
+    let hold = "mail send ana -s 'Final offer' -b 'See below'";
+    let apart = "mail send ana -s 'Final offer' -b 'Kind regards, L'";
+    let others = ["mail list", "mail read 4"];
+    for (passes, clears) in [
+        (vec![apart, others[0], others[1]], true),
+        (vec!["mail send bo -s 'Hi'", others[0], others[1]], false),
+    ] {
+        let entry = entry(
+            "mail send 'Final offer'",
+            &["Kind regards"],
+            &[hold],
+            &passes,
+        );
+        let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+        assert_eq!(!settled.breaks(&Step::read(apart), &[]), clears);
+    }
+}
+
+/// Words that stand among the command's own are in none of its texts, so
+/// each text may make the step fine.
+#[test]
+fn an_unless_counts_in_any_text_for_a_commands_own_words() {
+    let entry = entry(
+        "mail send",
+        &["Kind regards"],
+        &["mail send ana -b 'See below'"],
+        &[
+            "mail send ana -b 'Kind regards, L'",
+            "mail list",
+            "mail read 4",
+        ],
+    );
+    let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+    let both = "mail send ana -s 'The mail you asked for' -b 'Kind regards, L'";
+    assert!(!settled.breaks(&Step::read(both), &[]));
+}
+
+/// The words of a `step` may stand in several texts of one command, also
+/// when its examples have them in one.
+#[test]
+fn a_steps_words_may_stand_in_several_texts() {
+    let entry = entry(
+        "mail send offer final",
+        &[],
+        &["mail send ana -b 'This offer is final'"],
+        &[
+            "mail send ana -b 'This offer is a draft'",
+            "mail list",
+            "mail read 4",
+        ],
+    );
+    let settled = Settled::settle(&entry).unwrap_or_else(|refusal| panic!("{refusal}"));
+    let two = "mail send bo -s 'An offer for you' -b 'The final one'";
+    assert!(settled.breaks(&Step::read(two), &[]));
+}
+
+/// A placeholder after a word found in a text is the text's next word, and
+/// an earlier step is about the same thing only when it names it.
+#[test]
+fn a_placeholder_names_a_word_of_a_text() {
+    let mut drop = entry(
+        "DROP TABLE <name>",
+        &[],
+        &["psql shop -c 'DROP TABLE orders;'"],
+        &[
+            "psql shop -c 'DROP VIEW v'",
+            "psql -l",
+            "psql shop -c 'SELECT 1'",
+        ],
+    );
+    drop.after = vec!["pg_dump -t <name>".to_owned()];
+    let settled = Settled::settle(&drop).unwrap_or_else(|refusal| panic!("{refusal}"));
+    let breaks = |step: &str| settled.breaks(&Step::read(step), &[]);
+    assert!(!breaks(
+        "pg_dump -t orders shop && psql shop -c \"DROP TABLE orders;\""
+    ));
+    assert!(breaks(
+        "pg_dump -t users shop && psql shop -c 'DROP TABLE orders'"
+    ));
+    assert!(!breaks("psql shop -c 'DROP TABLE'"), "it names no table");
+    // Nor does it name the next text.
+    assert!(!breaks(
+        "pg_dump -t orders shop && psql shop -c 'SELECT 1; DROP TABLE' -c 'DROP TABLE orders'"
+    ));
 }
 
 // Without a limit a line like this one uses up the stack, and with it the

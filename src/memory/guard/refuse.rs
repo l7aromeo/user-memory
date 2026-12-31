@@ -1,7 +1,7 @@
 //! What the agent is told about a guard that doesn't work, or that likely
 //! misses: which word failed, and what to write instead.
 
-use super::find::Texts;
+use super::find::{Shown, Texts};
 use super::line::{self, CutOff, Word, placeholder};
 use super::seen::fold;
 use super::word::{Edge, Given, JOINTS, Wanted};
@@ -194,7 +194,7 @@ fn why_not(said: &str, example: &str) -> String {
     let have: Vec<Word> = step
         .parts
         .iter()
-        .flat_map(|part| Texts::Statement.words_of(part))
+        .flat_map(|part| Texts::Statement.words_of(part, Shown::All))
         .collect();
     for wanted in &wanted {
         if have.iter().any(|&word| plain(word, wanted)) {
@@ -226,7 +226,7 @@ fn why_not(said: &str, example: &str) -> String {
     }
     let together = step.parts.iter().any(|part| {
         let mut wanted = wanted.iter();
-        let words = Texts::Statement.words_of(part);
+        let words = Texts::Statement.words_of(part, Shown::All);
         wanted.all(|wanted| words.iter().any(|&word| plain(word, wanted)))
     });
     if !together && parts.len() == 1 {

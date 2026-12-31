@@ -80,6 +80,7 @@ user-memory record --type constraint --category programming --scope project --pr
 | `--scope global` or `--scope project --project KEY` | Where it applies. `--project` takes a key, a git remote URL, or a folder such as `.`, which is stored as that folder's key. |
 | `--until-date`, `--until-tag` (with `--until-project`) or `--until-text` | Until when it holds, one kind at most ([conditions](memory-model.md#conditions)). Without one, it holds until changed. |
 | `--applies-to-command`, `--applies-to-path` | A command as typed, or a file or folder (ending in `/`) relative to the repository root, that it is needed at; repeat for more, at most 8 ([targets](memory-model.md#targets)). Optional. |
+| `--guard` | What a step looks like when it breaks this rule, as JSON ([guards](memory-model.md#guards)). Agents write it; optional. |
 
 A memory that holds only for a while says until when. A day ends at the end
 of that day in your time zone; a tag, when a checkout of the project has
@@ -149,6 +150,9 @@ memory came from:
 ```bash
 user-memory update e0000001-0000-4000-8000-000000000001 --applies-to-command 'git push' --applies-to-path src/render/
 ```
+
+`--guard` replaces a memory's [guard](memory-model.md#guards), and
+`--guard '[]'` says that no step can show the rule broken.
 
 `--until-date`, `--until-tag` and `--until-text` replace a memory's
 condition and `--no-until` clears it, so it holds until changed; either

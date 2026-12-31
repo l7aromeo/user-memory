@@ -1820,6 +1820,7 @@ pub async fn doctor(options: &Options) -> Result<Health> {
     match &paths.remote {
         None => {
             check_search_index(&paths.db, &mut actions, &mut failures);
+            check_guards(&paths.db, &mut actions, &mut failures);
             check_backups(&paths.db, &mut actions, &mut failures);
             check_privacy(&paths.db, &mut actions, &mut failures);
             check_delivery(&paths.db, &mut actions, &mut failures);
@@ -2069,6 +2070,7 @@ fn store_doctor(paths: &Paths) -> Result<Health> {
         Err(err) => failures.push(format!("Embedding: {err:#}")),
     }
     check_search_index(&paths.db, &mut actions, &mut failures);
+    check_guards(&paths.db, &mut actions, &mut failures);
     check_backups(&paths.db, &mut actions, &mut failures);
     check_delivery(&paths.db, &mut actions, &mut failures);
     conclude(&actions, &failures)
@@ -2083,6 +2085,18 @@ fn check_search_index(db: &Path, actions: &mut Vec<String>, failures: &mut Vec<S
             "Search index: built by another version of user-memory, so search reads every memory, which is slower on a large store; run `user-memory reindex` to rebuild it".into(),
         ),
         Err(err) => failures.push(format!("Search index: {err:#}")),
+    }
+}
+
+/// The memories whose guard can't be used, which only another program
+/// writes: such a rule is never held back, and only this says so.
+fn check_guards(db: &Path, actions: &mut Vec<String>, failures: &mut Vec<String>) {
+    let unusable = crate::connect(db).and_then(|conn| Ok(crate::memory::unusable_guards(&conn)?));
+    match unusable {
+        Ok(guards) => actions.extend(guards.into_iter().map(|(id, why)| {
+            format!("Guards: the guard of memory {id} can't be used ({why}), so no step that breaks it is held back; ask an agent to write it a new guard with user-memory `update`")
+        })),
+        Err(err) => failures.push(format!("Guards: {err:#}")),
     }
 }
 

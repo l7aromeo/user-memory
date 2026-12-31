@@ -409,6 +409,21 @@ pub(super) fn latest(conn: &Connection, id: Uuid) -> rusqlite::Result<Option<i64
     )
 }
 
+/// Whether memory `id` says something else than when its guard was given:
+/// the last change of either was of its `content` or `context` alone. An
+/// import adds a file's events after the store's own, so the last is told
+/// by its time, and a restored guard is as old as it was.
+pub(super) fn guard_is_older(conn: &Connection, id: Uuid) -> rusqlite::Result<bool> {
+    let older = conn.query_row(
+        "SELECT json_type(before,'$.guard') IS NULL FROM memory_events
+         WHERE memory_id=?1 AND (json_type(before,'$.content') IS NOT NULL OR json_type(before,'$.context') IS NOT NULL OR json_type(before,'$.guard') IS NOT NULL)
+         ORDER BY at DESC,seq DESC LIMIT 1",
+        [id.to_string()],
+        |r| r.get(0),
+    );
+    Ok(older.optional()?.unwrap_or(false))
+}
+
 /// Adds an observation to the newest event of memory `id`, the `confirm`
 /// this write just made or added to: the conversation `origin` saw it
 /// again, with `evidence`. A conversation keeps one entry, its latest, so

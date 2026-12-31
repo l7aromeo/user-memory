@@ -28,7 +28,7 @@ plain words, see [how it works](how-it-works.md).
 | `superseded_by` | ID of the replacing memory when superseded, otherwise null |
 | `until`, `ended` | The [condition](#conditions) it holds until, if any: a `date`, a `tag` with its `project`, or a `text`; and, once that has ended, when, how and on what evidence |
 | `applies_to` | The [targets](#targets): the commands and paths it is needed at, if any |
-| `guard` | The words that show a step breaks the rule, with example steps; an empty list when no step can show it, and absent while nobody has said. `read` and an export give it, `search` leaves it out |
+| `guard` | The [guard](#guards): the words that show a step breaks the rule, with example steps; an empty list when no step can show it, and absent while nobody has said. `read` and an export give it, `search` leaves it out |
 | `id`, timestamps | Stable UUID v4 identity and creation/update time |
 
 `content` holds at most 4,000 characters and `context`, `reason` and
@@ -326,6 +326,58 @@ target is dropped silently:
   all, and is refused past that.
 - `supersedes` alone takes only the targets given with it.
 
+## Guards
+
+A memory's `guard` says what a step looks like when it breaks the rule.
+The agent that hears the rule writes it, from what the rule means, and the
+user is never asked about it. It is a list of at most 8 entries (CLI
+`--guard`, the same JSON):
+
+```json
+[{"step": "crm delete", "unless": ["--dry-run"],
+  "holds": ["crm delete 41"],
+  "passes": ["crm delete 41 --dry-run", "crm get 41", "mail delete 7"]}]
+```
+
+- `step` is the words that break the rule, in order.
+- `unless` lists words that make such a step fine, and `after` steps that
+  make it fine once taken earlier. Any one of them does.
+- `holds` lists real steps to stop, and `passes` at least three different
+  ones to let through.
+
+A step is one line of words: a shell command as typed, or a tool's name
+with its values. `<name>` stands for any text, and in a quoted text or a
+here-document for one word of it. Each such text is judged by itself: in
+`psql -c 'DELETE FROM a' -c 'SELECT 1 WHERE b'` the `WHERE` makes no
+`DELETE FROM` fine, unless a `passes` example shows that it does. `[]` says
+that no step can show the rule broken.
+
+Every entry is tried on its own examples, and one that gets them wrong is
+not kept: the reply says which word failed and what to write instead. In
+`record` that costs only the guard, and the memory is stored; `update`
+then takes the corrected one. A guard holds at most 8,000 characters.
+
+An `update` that gives only a guard needs no `user_confirmed`: the memory
+keeps its text, conversations, status and source. The other writes each
+have a rule, so no known break is let through silently:
+
+- A step in the `holds` of the user's rule stays stopped by every later
+  guard. One the new guard stops without listing is added to it
+  (`also_holds` in the reply), and a guard that lets one through is
+  refused. Only a change of what the rule says, in its `content` or
+  `context`, or `drop_history` starts afresh. A guard on an agent's own
+  note may change freely.
+- An `update` that changes `content` or `context` and gives no guard keeps
+  the old one, and its reply says so in `guard.next`: it may stop what the
+  new text allows. The next guard then owes the old one nothing. After
+  `drop_history` the reply says that the guard's examples may still hold
+  what was dropped.
+- `confirms` takes none or the confirmed memory's own.
+- A merge keeps every entry of the merged memories, or takes the guard
+  given with it, which must stop what theirs stop. A guard older than its
+  memory's text is left out.
+- `supersedes` alone takes only the guard given with it.
+
 ## History
 
 Every change to a memory adds an event to its history, in the same
@@ -343,7 +395,7 @@ on the command line) returns them, oldest first:
 | `origin` | The conversation, when the change named one. |
 | `client` | Who wrote it: the MCP client's name from its handshake, such as `claude-code`, on one line and at most 240 characters; `cli` for the command line; `host:<name>` through a shared server, including through `connect`, which passes the app's name on. Empty for a change made outside user-memory. |
 | `before` | The changed fields' previous values, by their export names. |
-| `imported` | For an event an import brought in: when that import ran, in the same form as `at`. Imported events are kept as the file had them; nothing reads them as this store's own. |
+| `imported` | For an event an import brought in: when that import ran, in the same form as `at`. Imported events are kept as the file had them; only whether a [guard](#guards) is older than its text is read from them. |
 | `import` | On the `import` event of a memory an import added or replaced: that import's name, as its summary gave it. |
 | `import_origins` | On that same event: the conversations the import brought to the memory, which [undoing it](#undoing-an-import) checks. |
 | `observations` | On a `confirm` event: what each observed record that confirmed the memory saw, as `origin` and `evidence`, one entry per conversation. Forgetting a conversation removes its entry. |
