@@ -2072,11 +2072,6 @@ fn same_file(checked: &fs::Metadata, opened: &fs::Metadata) -> bool {
 mod tests {
     use super::*;
 
-    /// The import of an app that cannot ask.
-    fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
-        import_named_with(db, input, Zone::Local, Consent::Flag)?.reply()
-    }
-
     struct Store {
         _dir: tempfile::TempDir,
         db: PathBuf,
@@ -3220,6 +3215,11 @@ mod tests {
     mod exports_directory {
         use super::*;
         use std::os::unix::fs::{PermissionsExt, symlink};
+
+        /// The import of an app that cannot ask.
+        fn import_named(db: &Path, input: &ImportMemories) -> Result<Value> {
+            import_named_with(db, input, Zone::Local, Consent::Flag)?.reply()
+        }
 
         fn request(name: &str, overwrite: bool) -> ExportMemories {
             ExportMemories {
