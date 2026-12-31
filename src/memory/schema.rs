@@ -1087,15 +1087,7 @@ pub(super) fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Memory> {
         applies_to: super::applies_to::from_column(&r.get::<_, String>(22)?).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(22, rusqlite::types::Type::Text, Box::new(e))
         })?,
-        guard: super::kept_guard::from_column(r.get::<_, Option<String>>(23)?.as_deref()).map_err(
-            |e| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    23,
-                    rusqlite::types::Type::Text,
-                    Box::new(e),
-                )
-            },
-        )?,
+        guard: super::kept_guard::from_column(r.get::<_, Option<String>>(23)?.as_deref()),
     })
 }
 pub(super) fn get(conn: &Connection, id: Uuid) -> Result<Option<Memory>> {
