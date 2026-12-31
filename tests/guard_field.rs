@@ -258,3 +258,35 @@ fn an_imported_guard_is_checked_for_its_shape_alone() {
     );
     assert_eq!(fresh.guard(&id), Some(unsettled));
 }
+
+/// Another program may write the column, and the store checks only that it
+/// is a list. A guard nobody can read, or that is larger than one may be,
+/// costs the guard: the memory and every other one stay readable, what an
+/// export holds an import takes, and the next guard replaces it.
+#[test]
+fn an_unreadable_guard_costs_no_memory() {
+    let s = Store::new();
+    let id = s.stored("Never delete a customer");
+    let other = s.stored("Indent with tabs");
+    let many = json!(vec![json!({"step": "crm delete"}); 9]).to_string();
+    let long = json!([{"step": "crm delete", "holds": ["x".repeat(8_001)]}]).to_string();
+    let later = r#"[{"step":"crm delete","later":true}]"#;
+    for bad in ["[1]", later, &many, &long] {
+        Connection::open(&s.db)
+            .unwrap()
+            .execute("UPDATE memories SET guard=?2 WHERE id=?1", [&id, bad])
+            .unwrap();
+        assert_eq!(s.guard(&id), None, "{bad}");
+        assert_eq!(s.guard(&other), None);
+        for args in [&["search"][..], &["index"], &["review"], &["reindex"]] {
+            let out = s.run(args);
+            assert!(out.status.success(), "{args:?} with {bad}: {out:?}");
+        }
+        s.value(&["update", &id, "--reason", "Their invoices go with them"]);
+        let export = s.export();
+        let elsewhere = Store::new().import("all.json", &export);
+        assert_eq!(elsewhere["added"]["confirmed"], 2, "{bad}: {elsewhere}");
+        s.import("guard.json", &with_guard(&export, &id, Some(&crm())));
+        assert_eq!(s.guard(&id), Some(crm()), "{bad}");
+    }
+}

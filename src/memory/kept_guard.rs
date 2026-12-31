@@ -47,9 +47,13 @@ pub(super) fn column(guard: Option<&[Entry]>) -> Option<String> {
     guard.map(|guard| serde_json::to_string(guard).expect("a guard serializes as JSON"))
 }
 
-/// The guard a column's text holds.
-pub(super) fn from_column(text: Option<&str>) -> serde_json::Result<Option<Vec<Entry>>> {
-    text.map(serde_json::from_str).transpose()
+/// The guard a column's text holds. One that can't be read or that no write
+/// would keep, which only another program writes, counts as none: every
+/// reader of the store goes through here, a rule is worth more than its
+/// guard, and an export must hold nothing that an import refuses.
+pub(super) fn from_column(text: Option<&str>) -> Option<Vec<Entry>> {
+    text.and_then(|text| serde_json::from_str::<Vec<Entry>>(text).ok())
+        .filter(|guard| too_large(guard).is_none())
 }
 
 #[cfg(test)]
@@ -69,11 +73,7 @@ mod tests {
         let written = [entry("crm delete")];
         for guard in [None, Some(&[][..]), Some(&written[..])] {
             let text = column(guard);
-            assert_eq!(
-                from_column(text.as_deref()).unwrap().as_deref(),
-                guard,
-                "{text:?}"
-            );
+            assert_eq!(from_column(text.as_deref()).as_deref(), guard, "{text:?}");
         }
         assert_eq!(column(None), None);
         assert_eq!(column(Some(&[])).as_deref(), Some("[]"));
